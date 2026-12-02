@@ -505,12 +505,12 @@ export default function VerifySkpDocuments() {
 
           {/* Table List container */}
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
+            <table className="w-full table-fixed text-xs text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-100 text-[9px] font-black text-slate-400 uppercase tracking-widest select-none">
-                  <th className="py-3.5 px-6 w-12 text-center">No</th>
-                  <th className="py-3.5 px-6 w-72">Nama Pegawai & Jabatan</th>
-                  <th className="py-3.5 px-6">Daftar Berkas Pendukung SKP</th>
+                  <th className="py-3.5 px-3 sm:px-6 w-12 sm:w-16 text-center">No</th>
+                  <th className="py-3.5 px-3 sm:px-6 w-36 sm:w-64 md:w-72">Nama Pegawai & Jabatan</th>
+                  <th className="py-3.5 px-3 sm:px-6">Daftar Berkas Pendukung SKP</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -569,21 +569,21 @@ export default function VerifySkpDocuments() {
                     const docCount = employee.docs.length;
                     return (
                       <tr key={`emp-${employee.pegawai_id}`} className="hover:bg-slate-50/40 transition-colors">
-                        <td className="py-4 px-6 text-center text-slate-400 font-extrabold align-top pt-5">
+                        <td className="py-4 px-3 sm:px-6 text-center text-slate-400 font-extrabold align-top pt-5">
                           {empIdx + 1}
                         </td>
-                        <td className="py-4 px-6 align-top pt-5">
-                          <div className="flex flex-col gap-0.5">
-                            <span className="font-extrabold text-slate-800">{employee.nama_lengkap}</span>
-                            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">{employee.jabatan}</span>
+                        <td className="py-4 px-3 sm:px-6 align-top pt-5">
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="font-extrabold text-slate-800 break-words">{employee.nama_lengkap}</span>
+                            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide break-words">{employee.jabatan}</span>
                           </div>
                         </td>
-                        <td className="py-4 px-6">
+                        <td className="py-4 px-3 sm:px-6 max-w-0">
                           {docCount > 0 ? (
                             <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-1 custom-scrollbar">
                               {employee.docs.map((doc, docIdx) => (
-                                <div key={doc.doc_id || docIdx} className="flex items-center justify-between gap-3 p-2 rounded-xl bg-indigo-50/40 border border-indigo-100/40 hover:bg-indigo-50 transition-all">
-                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div key={doc.doc_id || docIdx} className="flex items-center justify-between gap-2 sm:gap-3 p-2 rounded-xl bg-indigo-50/40 border border-indigo-100/40 hover:bg-indigo-50 transition-all overflow-hidden">
+                                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                                     {getFileIcon(doc.doc_name || '', doc.doc_path)}
                                     <div className="min-w-0 flex-1">
                                       <button
@@ -593,18 +593,18 @@ export default function VerifySkpDocuments() {
                                       >
                                         {doc.doc_name}
                                       </button>
-                                      <span className="text-[9px] text-slate-400 font-bold block mt-0.5">
+                                      <span className="text-[9px] text-slate-400 font-bold block mt-0.5 truncate">
                                         diunggah: {formatUpdateDate(doc.updated_at)}
                                       </span>
                                     </div>
                                   </div>
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    <span className="inline-flex inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-100/60 select-none">
+                                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                    <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-100/60 select-none">
                                       Sudah
                                     </span>
                                     <button
                                       onClick={() => handlePreview(doc.doc_path, doc.doc_name, doc.is_private, doc.uploaded_by)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-[9px] font-black uppercase tracking-wide rounded-lg shadow-sm active:scale-[0.98] transition-all cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-[9px] font-black uppercase tracking-wide rounded-lg shadow-sm active:scale-[0.98] transition-all cursor-pointer shrink-0"
                                     >
                                       <Eye size={10} strokeWidth={2.5} />
                                       Lihat
