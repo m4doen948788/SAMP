@@ -43,6 +43,35 @@ export default function SubKegiatanSkpConfigModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [primaryBtnTextColor, setPrimaryBtnTextColor] = useState('text-white');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    try {
+      const getContrastText = (varNames: string[]) => {
+        const styles = getComputedStyle(document.documentElement);
+        for (const name of varNames) {
+          const val = styles.getPropertyValue(name).trim();
+          if (val && val.startsWith('#')) {
+            let hex = val.replace('#', '').trim();
+            if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+            if (hex.length === 6) {
+              const r = parseInt(hex.substring(0, 2), 16);
+              const g = parseInt(hex.substring(2, 4), 16);
+              const b = parseInt(hex.substring(4, 6), 16);
+              const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
+              return yiq >= 128 ? 'text-slate-900' : 'text-white';
+            }
+          }
+        }
+        return 'text-white';
+      };
+
+      setPrimaryBtnTextColor(getContrastText(['--theme-color-1', '--theme-primary']));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [isOpen]);
 
   const [months, setMonths] = useState<MonthConfigItem[]>([
     { bulan: 1, nama_bulan: 'Januari', is_active: true, target_type: 'output', target_description: '' },
@@ -177,25 +206,34 @@ export default function SubKegiatanSkpConfigModal({
   const outputCount = months.filter(m => m.is_active && m.target_type === 'output').length;
 
   return (
-    <div className="fixed inset-0 z-[300] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-4xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] my-auto">
+    <div className="fixed inset-0 z-[300] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+      <div className="bg-white rounded-3xl w-full max-w-5xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] my-auto">
         
-        {/* Modal Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between shrink-0 shadow-md">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shrink-0">
-              <Settings size={20} />
+        {/* Modal Header (Clean style matching Quick Access card) */}
+        <div className="px-6 py-4 border-b border-slate-100 bg-white flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-xs ${primaryBtnTextColor}`}
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+            >
+              <Settings size={19} strokeWidth={2.4} />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-300 border border-amber-400/30">
+                <span
+                  className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-lg"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                    color: 'var(--theme-color-1, #0097fe)'
+                  }}
+                >
                   {displayCode}
                 </span>
-                <span className="text-[10px] font-bold text-slate-300">
+                <span className="text-[11px] font-bold text-slate-400">
                   Tahun {tahun}
                 </span>
               </div>
-              <h3 className="text-sm font-black text-white leading-tight mt-0.5 max-w-xl truncate">
+              <h3 className="text-sm font-black text-slate-800 leading-tight mt-0.5 max-w-2xl truncate" title={displayName}>
                 {displayName}
               </h3>
             </div>
@@ -203,7 +241,8 @@ export default function SubKegiatanSkpConfigModal({
 
           <button
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer"
+            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-all cursor-pointer shrink-0"
+            title="Tutup"
           >
             <X size={18} />
           </button>
@@ -415,7 +454,8 @@ export default function SubKegiatanSkpConfigModal({
               type="button"
               onClick={handleSave}
               disabled={saving}
-              className="flex-1 sm:flex-none px-5 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-black text-xs rounded-xl shadow-md shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              className={`flex-1 sm:flex-none px-5 py-2.5 hover:brightness-95 active:scale-95 ${primaryBtnTextColor} font-black text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer`}
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
             >
               {saving ? <Loader2 className="animate-spin" size={15} /> : <Save size={15} />}
               <span>Simpan Pengaturan Bulan SKP</span>

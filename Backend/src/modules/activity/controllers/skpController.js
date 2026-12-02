@@ -444,16 +444,63 @@ const skpController = {
 
     renameMonthlyButir: async (req, res) => {
         try {
-            const { bidang_id, old_butir_skp, new_butir_skp } = req.body;
+            const { bidang_id, old_butir_skp, new_butir_skp, tahun } = req.body;
             if (!bidang_id || !old_butir_skp || !new_butir_skp) {
                 return res.status(400).json({ success: false, message: 'Missing required fields' });
             }
 
+            const oldClean = old_butir_skp.replace(/\s+/g, ' ').trim();
+            const newClean = new_butir_skp.replace(/\s+/g, ' ').trim();
+
             await pool.query(`
                 UPDATE skp_monthly_links 
                 SET butir_skp = ? 
-                WHERE bidang_id = ? AND butir_skp = ?
-            `, [new_butir_skp.trim(), bidang_id, old_butir_skp.trim()]);
+                WHERE bidang_id = ? AND TRIM(LOWER(REPLACE(REPLACE(butir_skp, '\n', ' '), '\r', ' '))) = TRIM(LOWER(?))
+            `, [newClean, bidang_id, oldClean]);
+
+            await pool.query(`
+                UPDATE skp_custom_assignments 
+                SET butir_skp = ? 
+                WHERE bidang_id = ? AND TRIM(LOWER(butir_skp)) = TRIM(LOWER(?))
+            `, [newClean, bidang_id, oldClean]);
+
+            await pool.query(`
+                UPDATE skp_pegawai_docs 
+                SET butir_skp = ? 
+                WHERE bidang_id = ? AND TRIM(LOWER(butir_skp)) = TRIM(LOWER(?))
+            `, [newClean, bidang_id, oldClean]);
+
+            await pool.query(`
+                UPDATE sub_kegiatan_skp_monthly_config 
+                SET butir_skp = ? 
+                WHERE bidang_id = ? AND TRIM(LOWER(butir_skp)) = TRIM(LOWER(?))
+            `, [newClean, bidang_id, oldClean]);
+
+            if (tahun) {
+                await pool.query(`
+                    INSERT INTO skp_custom_items (tahun, bidang_id, butir_skp, is_deleted)
+                    VALUES (?, ?, ?, 1)
+                    ON DUPLICATE KEY UPDATE is_deleted = 1, updated_at = NOW()
+                `, [tahun, bidang_id, oldClean]);
+
+                await pool.query(`
+                    INSERT INTO skp_custom_items (tahun, bidang_id, butir_skp, is_deleted)
+                    VALUES (?, ?, ?, 0)
+                    ON DUPLICATE KEY UPDATE butir_skp = VALUES(butir_skp), is_deleted = 0, updated_at = NOW()
+                `, [tahun, bidang_id, newClean]);
+            }
+
+            try {
+                const userId = req.user?.id || null;
+                const logTahun = tahun || new Date().getFullYear();
+                await pool.query(`
+                    INSERT INTO skp_edit_history 
+                        (pegawai_id, user_id, tahun, bidang_id, kategori, bulan, butir_skp, aksi, keterangan)
+                    VALUES (?, ?, ?, ?, 'butir_skp', NULL, ?, 'edit_butir', ?)
+                `, [null, userId, logTahun, bidang_id, newClean, `Mengubah nama butir SKP dari "${oldClean}" menjadi "${newClean}"`]);
+            } catch (e) {
+                console.warn('Failed to insert rename butir into skp_edit_history:', e.message);
+            }
 
             res.json({ success: true, message: 'Butir SKP renamed successfully in database' });
         } catch (err) {
@@ -735,12 +782,24 @@ const skpController = {
             if (!tahun || !bidang_id || !butir_skp) {
                 return res.status(400).json({ success: false, message: 'Missing required fields: tahun, bidang_id, butir_skp' });
             }
-            const cleanButir = butir_skp.trim();
+            const cleanButir = butir_skp.replace(/\s+/g, ' ').trim();
             await pool.query(`
                 INSERT INTO skp_custom_items (tahun, bidang_id, butir_skp, is_deleted)
                 VALUES (?, ?, ?, 0)
                 ON DUPLICATE KEY UPDATE is_deleted = 0, updated_at = NOW()
             `, [tahun, bidang_id, cleanButir]);
+
+            try {
+                const userId = req.user?.id || null;
+                await pool.query(`
+                    INSERT INTO skp_edit_history 
+                        (pegawai_id, user_id, tahun, bidang_id, kategori, bulan, butir_skp, aksi, keterangan)
+                    VALUES (?, ?, ?, ?, 'butir_skp', NULL, ?, 'tambah_butir', ?)
+                `, [null, userId, tahun, bidang_id, cleanButir, `Menambahkan butir SKP "${cleanButir}"`]);
+            } catch (e) {
+                console.warn('Failed to insert add butir into skp_edit_history:', e.message);
+            }
+
             res.json({ success: true, message: 'Custom SKP item added successfully' });
         } catch (err) {
             console.error('Error adding SKP custom item:', err);
@@ -754,12 +813,24 @@ const skpController = {
             if (!tahun || !bidang_id || !butir_skp) {
                 return res.status(400).json({ success: false, message: 'Missing required fields: tahun, bidang_id, butir_skp' });
             }
-            const cleanButir = butir_skp.trim();
+            const cleanButir = butir_skp.replace(/\s+/g, ' ').trim();
             await pool.query(`
                 INSERT INTO skp_custom_items (tahun, bidang_id, butir_skp, is_deleted)
                 VALUES (?, ?, ?, 1)
                 ON DUPLICATE KEY UPDATE is_deleted = 1, updated_at = NOW()
             `, [tahun, bidang_id, cleanButir]);
+
+            try {
+                const userId = req.user?.id || null;
+                await pool.query(`
+                    INSERT INTO skp_edit_history 
+                        (pegawai_id, user_id, tahun, bidang_id, kategori, bulan, butir_skp, aksi, keterangan)
+                    VALUES (?, ?, ?, ?, 'butir_skp', NULL, ?, 'hapus_butir', ?)
+                `, [null, userId, tahun, bidang_id, cleanButir, `Menghapus butir SKP "${cleanButir}"`]);
+            } catch (e) {
+                console.warn('Failed to insert delete butir into skp_edit_history:', e.message);
+            }
+
             res.json({ success: true, message: 'Custom SKP item deleted successfully' });
         } catch (err) {
             console.error('Error deleting SKP custom item:', err);

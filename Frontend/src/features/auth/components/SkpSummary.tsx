@@ -418,6 +418,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [historyList, setHistoryList] = useState<any[]>([]);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+  const [historyTab, setHistoryTab] = useState<'butir' | 'file'>('butir');
   const [hoveredPegawaiHistory, setHoveredPegawaiHistory] = useState<{
     x: number;
     y: number;
@@ -2042,14 +2043,24 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
   const getManualItemsForBidang = (bidangId: number, year: number): string[] => {
     const key = `${year}_${bidangId}`;
     const customList = manualSkpItems[key];
-    if (customList && customList.length > 0) return customList;
+    const sourceList = (customList && customList.length > 0)
+      ? customList
+      : [
+          `ADMINISTRASI ${getBidangSingkatan(bidangId).toUpperCase()}`,
+          `PERENCANAAN DAN PENGUKURAN KINERJA`
+        ];
 
-    // Default manual items
-    const singkatan = getBidangSingkatan(bidangId);
-    return [
-      `ADMINISTRASI ${singkatan.toUpperCase()}`,
-      `PERENCANAAN DAN PENGUKURAN KINERJA`
-    ];
+    // Deduplicate by normalized name so whitespace/case differences never create duplicate rows
+    const seen = new Set<string>();
+    const result: string[] = [];
+    sourceList.forEach(item => {
+      const norm = normalizeStr(item);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        result.push(item.replace(/\s+/g, ' ').trim());
+      }
+    });
+    return result;
   };
 
   const getSubActivitiesForBidang = (bidangId: number): { name: string; code?: string }[] => {
@@ -2106,31 +2117,37 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
   const handleAddManualItem = (itemName: string) => {
     if (!selectedBidangId || !itemName.trim()) return;
-    const itemNameTrimmed = itemName.trim();
+    const itemNameTrimmed = itemName.replace(/\s+/g, ' ').trim();
+    const normNew = normalizeStr(itemNameTrimmed);
     const key = `${monthlySelectedYear}_${selectedBidangId}`;
+    const deletedSet = new Set((deletedSkpItems[key] || []).map(normalizeStr));
     
     // Check if it already exists in active items list
     const currentSubKegs = getSubActivitiesForBidang(selectedBidangId)
-      .filter(item => !(deletedSkpItems[key] || []).includes(item.name));
+      .filter(item => !deletedSet.has(normalizeStr(item.name)));
     const currentManual = getManualItemsForBidang(selectedBidangId, monthlySelectedYear)
-      .filter(name => !(deletedSkpItems[key] || []).includes(name));
-    if (currentSubKegs.some(k => k.name === itemNameTrimmed) || currentManual.includes(itemNameTrimmed)) {
+      .filter(name => !deletedSet.has(normalizeStr(name)));
+    if (
+      currentSubKegs.some(k => normalizeStr(k.name) === normNew) ||
+      currentManual.some(m => normalizeStr(m) === normNew)
+    ) {
       alert('Butir SKP sudah ada.');
       return;
     }
 
     // If it was in deleted list, remove it from deleted list!
     const deletedList = deletedSkpItems[key] || [];
-    if (deletedList.includes(itemNameTrimmed)) {
+    if (deletedList.some(name => normalizeStr(name) === normNew)) {
       const updatedDeleted = {
         ...deletedSkpItems,
-        [key]: deletedList.filter(name => name !== itemNameTrimmed)
+        [key]: deletedList.filter(name => normalizeStr(name) !== normNew)
       };
       setDeletedSkpItems(updatedDeleted);
       localStorage.setItem('skp_deleted_items', JSON.stringify(updatedDeleted));
-    } else {
-      // Otherwise, add it to manual list
-      const currentList = getManualItemsForBidang(selectedBidangId, monthlySelectedYear);
+    }
+
+    const currentList = getManualItemsForBidang(selectedBidangId, monthlySelectedYear);
+    if (!currentList.some(m => normalizeStr(m) === normNew)) {
       const updated = {
         ...manualSkpItems,
         [key]: [...currentList, itemNameTrimmed]
@@ -2155,8 +2172,9 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     if (!selectedBidangId) return;
     if (confirm(`Apakah Anda yakin ingin menghapus butir SKP "${itemName}"?`)) {
       const key = `${monthlySelectedYear}_${selectedBidangId}`;
+      const normTarget = normalizeStr(itemName);
       const currentList = getManualItemsForBidang(selectedBidangId, monthlySelectedYear);
-      const updatedList = currentList.filter(item => item !== itemName);
+      const updatedList = currentList.filter(item => normalizeStr(item) !== normTarget);
       
       // Update manual lists
       const updated = {
@@ -2168,7 +2186,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
       // Also add to deleted list
       const deletedList = deletedSkpItems[key] || [];
-      if (!deletedList.includes(itemName)) {
+      if (!deletedList.some(d => normalizeStr(d) === normTarget)) {
         const updatedDeleted = {
           ...deletedSkpItems,
           [key]: [...deletedList, itemName]
@@ -2190,34 +2208,51 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     }
   };
 
+  const isStructuralLead = (p: any) => {
+    const jab = (p?.jabatan_nama || p?.jabatan || '').toLowerCase();
+    return [8, 5, 9, 6, 7, 10, 11, 12, 13, 14, 15, 16].includes(Number(p?.jabatan_id)) ||
+      /kepala|kabid|katim|sekretaris|direktur/i.test(jab);
+  };
+
+  const getPegawaiIdsForScope = (scope: 'bidang' | 'peran' | 'tim' | 'individu', teamId?: number | null): number[] => {
+    const inBidang = dbPegawaiList.filter(p => !selectedBidangId || Number(p.bidang_id) === selectedBidangId);
+    if (scope === 'bidang') {
+      return inBidang.map(p => Number(p.id));
+    }
+    if (scope === 'peran') {
+      return inBidang.filter(isStructuralLead).map(p => Number(p.id));
+    }
+    if (scope === 'tim' && teamId) {
+      return inBidang
+        .filter(p => {
+          const pSubBidangId = Number(p.sub_bidang_id);
+          const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
+            ? (p as any).sub_bidang_ids.map(Number)
+            : (pSubBidangId ? [pSubBidangId] : []);
+          return pSubBidangIds.includes(Number(teamId));
+        })
+        .map(p => Number(p.id));
+    }
+    return assignmentPegawaiIds;
+  };
+
   const openAssignmentModal = (butirName: string) => {
     setAssignmentButirSkp(butirName);
     const normName = normalizeStr(butirName);
     const existing = customAssignments.find(ca => normalizeStr(ca.butir_skp) === normName);
     if (existing) {
-      setAssignmentTargetScope(existing.target_scope || 'bidang');
+      const scope = (existing.target_scope || 'bidang') as 'bidang' | 'peran' | 'tim' | 'individu';
+      setAssignmentTargetScope(scope);
       setAssignmentTargetId(existing.target_id || null);
       if (Array.isArray(existing.assigned_pegawai_ids) && existing.assigned_pegawai_ids.length > 0) {
         setAssignmentPegawaiIds(existing.assigned_pegawai_ids.map(Number));
-      } else if (existing.target_scope === 'tim' && existing.target_id) {
-        const teamId = Number(existing.target_id);
-        const teamMemberIds = dbPegawaiList
-          .filter(p => {
-            const pSubBidangId = Number(p.sub_bidang_id);
-            const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
-              ? (p as any).sub_bidang_ids.map(Number)
-              : (pSubBidangId ? [pSubBidangId] : []);
-            return pSubBidangIds.includes(teamId);
-          })
-          .map(p => Number(p.id));
-        setAssignmentPegawaiIds(teamMemberIds);
       } else {
-        setAssignmentPegawaiIds([]);
+        setAssignmentPegawaiIds(getPegawaiIdsForScope(scope, existing.target_id));
       }
     } else {
       setAssignmentTargetScope('bidang');
       setAssignmentTargetId(null);
-      setAssignmentPegawaiIds([]);
+      setAssignmentPegawaiIds(getPegawaiIdsForScope('bidang'));
     }
     setAssignmentModalOpen(true);
   };
@@ -2249,60 +2284,79 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
   const handleEditManualItem = async (oldName: string, newName: string) => {
     if (!selectedBidangId || !oldName.trim() || !newName.trim()) return;
-    const oldNameTrimmed = oldName.trim();
-    const newNameTrimmed = newName.trim();
+    const oldNameTrimmed = oldName.replace(/\s+/g, ' ').trim();
+    const newNameTrimmed = newName.replace(/\s+/g, ' ').trim();
+    const normOld = normalizeStr(oldNameTrimmed);
+    const normNew = normalizeStr(newNameTrimmed);
     if (oldNameTrimmed === newNameTrimmed) return;
     const key = `${monthlySelectedYear}_${selectedBidangId}`;
+    const deletedSet = new Set((deletedSkpItems[key] || []).map(normalizeStr));
 
-    // Check if newName already exists in active items list
-    const currentSubKegs = getSubActivitiesForBidang(selectedBidangId)
-      .filter(item => !(deletedSkpItems[key] || []).includes(item.name));
-    const currentManual = getManualItemsForBidang(selectedBidangId, monthlySelectedYear)
-      .filter(name => !(deletedSkpItems[key] || []).includes(name));
-    if (currentSubKegs.some(k => k.name === newNameTrimmed) || currentManual.includes(newNameTrimmed)) {
-      alert('Butir SKP dengan nama tersebut sudah ada.');
-      return;
+    // Check if newName already exists in active items list (allow case/whitespace-only rename of same item)
+    if (normOld !== normNew) {
+      const currentSubKegs = getSubActivitiesForBidang(selectedBidangId)
+        .filter(item => !deletedSet.has(normalizeStr(item.name)));
+      const currentManual = getManualItemsForBidang(selectedBidangId, monthlySelectedYear)
+        .filter(name => !deletedSet.has(normalizeStr(name)));
+      if (
+        currentSubKegs.some(k => normalizeStr(k.name) === normNew) ||
+        currentManual.some(m => normalizeStr(m) === normNew)
+      ) {
+        alert('Butir SKP dengan nama tersebut sudah ada.');
+        return;
+      }
     }
 
     try {
       const res = await api.skp.renameMonthlyButir({
         bidang_id: selectedBidangId,
         old_butir_skp: oldNameTrimmed,
-        new_butir_skp: newNameTrimmed
+        new_butir_skp: newNameTrimmed,
+        tahun: monthlySelectedYear
       });
 
       if (res && res.success) {
-        // Remove from manual list if oldName was manual
+        // Replace oldName with newName in-place in manual list so it stays in the same row
         const currentList = getManualItemsForBidang(selectedBidangId, monthlySelectedYear);
-        const updatedList = currentList.filter(item => item !== oldNameTrimmed);
+        const oldIdx = currentList.findIndex(item => normalizeStr(item) === normOld);
+        let updatedList: string[];
+        if (oldIdx !== -1) {
+          updatedList = currentList
+            .map((item, i) => (i === oldIdx ? newNameTrimmed : item))
+            .filter((item, i) => i === oldIdx || normalizeStr(item) !== normNew);
+        } else {
+          updatedList = [
+            ...currentList.filter(item => normalizeStr(item) !== normNew),
+            newNameTrimmed
+          ];
+        }
         
-        // Add newName to manual list
         const updatedManual = {
           ...manualSkpItems,
-          [key]: [...updatedList, newNameTrimmed]
+          [key]: updatedList
         };
         setManualSkpItems(updatedManual);
         localStorage.setItem('skp_manual_skp_items', JSON.stringify(updatedManual));
 
-        // Add oldName to deleted list (so if it was a sub-activity, it is hidden; if it was manual, it is also hidden/removed)
-        const deletedList = deletedSkpItems[key] || [];
-        if (!deletedList.includes(oldNameTrimmed)) {
-          const updatedDeleted = {
-            ...deletedSkpItems,
-            [key]: [...deletedList, oldNameTrimmed]
-          };
-          setDeletedSkpItems(updatedDeleted);
-          localStorage.setItem('skp_deleted_items', JSON.stringify(updatedDeleted));
-        }
-
-        // Also if the newName was previously in deleted list, remove it
-        const newDeletedList = (deletedSkpItems[key] || []).filter(item => item !== newNameTrimmed);
-        const updatedDeletedNew = {
+        // Update deleted list: remove newName; only add oldName if normalized name actually changed
+        const baseDeleted = (deletedSkpItems[key] || []).filter(item => normalizeStr(item) !== normNew);
+        const finalDeleted = (normOld !== normNew && !baseDeleted.some(item => normalizeStr(item) === normOld))
+          ? [...baseDeleted, oldNameTrimmed]
+          : baseDeleted;
+        const updatedDeleted = {
           ...deletedSkpItems,
-          [key]: newDeletedList
+          [key]: finalDeleted
         };
-        setDeletedSkpItems(updatedDeletedNew);
-        localStorage.setItem('skp_deleted_items', JSON.stringify(updatedDeletedNew));
+        setDeletedSkpItems(updatedDeleted);
+        localStorage.setItem('skp_deleted_items', JSON.stringify(updatedDeleted));
+
+        // Keep custom assignments & monthly configs synced in local state immediately
+        setCustomAssignments(prev =>
+          prev.map(ca => normalizeStr(ca.butir_skp) === normOld ? { ...ca, butir_skp: newNameTrimmed } : ca)
+        );
+        setMonthlyConfigsList(prev =>
+          prev.map(mc => normalizeStr(mc.butir_skp) === normOld ? { ...mc, butir_skp: newNameTrimmed } : mc)
+        );
 
         // Update local links map
         setMonthlyLinks(prev => {
@@ -2392,19 +2446,27 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         if (isFullyLoaded) {
           // Discover manual SKP items from db links to display them to third parties
           const subActivities = getSubActivitiesForBidang(bidangId);
-          const subActivityNames = new Set(subActivities.map(sa => sa.name));
+          const subActivityNormNames = new Set(subActivities.map(sa => normalizeStr(sa.name)));
 
           const tempManualSkpItemsUpdate = { ...manualSkpItems };
           let changed = false;
 
           res.data.forEach((row: any) => {
-            const key = `${row.tahun}_${bidangId}_${row.butir_skp}_${row.bulan}`;
+            const cleanButir = (row.butir_skp || '').replace(/\s+/g, ' ').trim();
+            const key = `${row.tahun}_${bidangId}_${cleanButir}_${row.bulan}`;
             newLinks[key] = row.link_url || '';
 
             const yearBidKey = `${row.tahun}_${bidangId}`;
             const currentList = tempManualSkpItemsUpdate[yearBidKey] || getManualItemsForBidang(bidangId, row.tahun);
-            if (!subActivityNames.has(row.butir_skp) && !currentList.includes(row.butir_skp)) {
-              tempManualSkpItemsUpdate[yearBidKey] = [...currentList, row.butir_skp];
+            const deletedSet = new Set((deletedSkpItems[yearBidKey] || []).map(normalizeStr));
+            const normButir = normalizeStr(cleanButir);
+            if (
+              normButir &&
+              !subActivityNormNames.has(normButir) &&
+              !deletedSet.has(normButir) &&
+              !currentList.some(item => normalizeStr(item) === normButir)
+            ) {
+              tempManualSkpItemsUpdate[yearBidKey] = [...currentList, cleanButir];
               changed = true;
             }
           });
@@ -2418,34 +2480,20 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         } else {
           // Just set links without doing discovery while DB resources are loading
           res.data.forEach((row: any) => {
-            const key = `${row.tahun}_${bidangId}_${row.butir_skp}_${row.bulan}`;
+            const cleanButir = (row.butir_skp || '').replace(/\s+/g, ' ').trim();
+            const key = `${row.tahun}_${bidangId}_${cleanButir}_${row.bulan}`;
             newLinks[key] = row.link_url || '';
           });
           setMonthlyLinks(newLinks);
         }
       }
 
-      // Also fetch DB custom SKP items to sync across all users in this bidang
+      // Sync custom SKP items from DB (DB is the single source of truth; do not re-push stale localStorage)
       try {
         const yearBidKey = `${monthlySelectedYear}_${bidangId}`;
-        const localManual = manualSkpItems[yearBidKey] || [];
-        
-        // Auto-push any local items stored on this device to DB so other devices can see them
-        if (localManual.length > 0) {
-          for (const item of localManual) {
-            try {
-              await api.skp.addCustomItem({
-                tahun: monthlySelectedYear,
-                bidang_id: bidangId,
-                butir_skp: item
-              });
-            } catch { /* ignore if already exists */ }
-          }
-        }
-
         const customRes = await api.skp.getCustomItems(monthlySelectedYear, bidangId);
-        if (customRes && customRes.success && customRes.data && customRes.data.length > 0) {
-          const currentManual = manualSkpItems[yearBidKey] || getManualItemsForBidang(bidangId, monthlySelectedYear);
+        if (customRes && customRes.success && Array.isArray(customRes.data) && customRes.data.length > 0) {
+          const currentManual = getManualItemsForBidang(bidangId, monthlySelectedYear);
           const currentDeleted = deletedSkpItems[yearBidKey] || [];
           
           let newManual = [...currentManual];
@@ -2454,22 +2502,26 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           let deletedChanged = false;
 
           customRes.data.forEach((item: any) => {
+            const cleanButir = (item.butir_skp || '').replace(/\s+/g, ' ').trim();
+            const normButir = normalizeStr(cleanButir);
+            if (!normButir) return;
+
             if (item.is_deleted === 0 || item.is_deleted === false) {
-              if (!newManual.includes(item.butir_skp)) {
-                newManual.push(item.butir_skp);
+              if (!newManual.some(m => normalizeStr(m) === normButir)) {
+                newManual.push(cleanButir);
                 manualChanged = true;
               }
-              if (newDeleted.includes(item.butir_skp)) {
-                newDeleted = newDeleted.filter(d => d !== item.butir_skp);
+              if (newDeleted.some(d => normalizeStr(d) === normButir)) {
+                newDeleted = newDeleted.filter(d => normalizeStr(d) !== normButir);
                 deletedChanged = true;
               }
             } else {
-              if (!newDeleted.includes(item.butir_skp)) {
-                newDeleted.push(item.butir_skp);
+              if (!newDeleted.some(d => normalizeStr(d) === normButir)) {
+                newDeleted.push(cleanButir);
                 deletedChanged = true;
               }
-              if (newManual.includes(item.butir_skp)) {
-                newManual = newManual.filter(m => m !== item.butir_skp);
+              if (newManual.some(m => normalizeStr(m) === normButir)) {
+                newManual = newManual.filter(m => normalizeStr(m) !== normButir);
                 manualChanged = true;
               }
             }
@@ -3092,14 +3144,16 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     }
 
     const bidKey = `${monthlySelectedYear}_${selectedBidangId || 1}`;
+    const deletedSet = new Set((deletedSkpItems[bidKey] || []).map(normalizeStr));
     const subActivities = getSubActivitiesForBidang(selectedBidangId || 1)
-      .filter(item => !(deletedSkpItems[bidKey] || []).includes(item.name))
+      .filter(item => !deletedSet.has(normalizeStr(item.name)))
       .map(item => ({
         ...item,
         isManual: false
       }));
+    const subActivityNormSet = new Set(subActivities.map(item => normalizeStr(item.name)));
     const manualItems: SkpItem[] = getManualItemsForBidang(selectedBidangId || 1, monthlySelectedYear)
-      .filter(name => !(deletedSkpItems[bidKey] || []).includes(name))
+      .filter(name => !deletedSet.has(normalizeStr(name)) && !subActivityNormSet.has(normalizeStr(name)))
       .map(name => ({
         name,
         isManual: true
@@ -3354,69 +3408,82 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           className="overflow-hidden sticky z-20 bg-slate-100 border-x border-t border-slate-150 rounded-t-2xl shadow-sm top-[-16px] lg:top-[-24px]"
         >
           <table className="w-full border-collapse text-left table-fixed bg-slate-100">
-            <colgroup>
-              <col className="w-[256px] min-w-[256px]" />
-              {months.map(m => (
-                <col key={m} className="w-[70px] min-w-[70px]" />
-              ))}
-            </colgroup>
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-150 text-[10px] font-black uppercase tracking-wider text-slate-700 select-none h-10">
-                <th className="p-4 border-r border-slate-150 align-middle bg-slate-100 sticky left-0 z-30 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.1)]" rowSpan={2}>
-                  BUTIR SKP
-                </th>
-                <th className="p-2.5 text-center border-b border-slate-150 bg-slate-100" colSpan={12}>
-                  BULAN
-                </th>
-              </tr>
-              <tr className="bg-slate-100 border-b border-slate-150 text-[9px] font-extrabold uppercase tracking-wider text-slate-600 text-center select-none h-9">
+              <colgroup>
+                <col className="w-[300px] min-w-[300px]" />
                 {months.map(m => (
-                  <th key={m} className="p-2 border-r border-slate-150/60 last:border-r-0 bg-slate-100">
-                    {m.substring(0, 3)}
-                  </th>
+                  <col key={m} className="w-[84px] min-w-[84px]" />
                 ))}
-              </tr>
-            </thead>
-          </table>
-        </div>
+              </colgroup>
+              <thead>
+                <tr className={`bg-ppm-slate ${theme1TextColor} border-b border-white/10 text-[11px] font-black uppercase tracking-wider select-none h-10`}>
+                  <th className="p-4 border-r border-white/10 align-middle bg-ppm-slate sticky left-0 z-30 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.15)]" rowSpan={2}>
+                    BUTIR SKP
+                  </th>
+                  <th className="p-2.5 text-center border-b border-white/10 bg-ppm-slate" colSpan={12}>
+                    BULAN
+                  </th>
+                </tr>
+                <tr className={`bg-ppm-slate ${theme1TextColor} border-b border-white/10 text-[10px] font-extrabold uppercase tracking-wider text-center select-none h-9`}>
+                  {months.map(m => (
+                    <th key={m} className="p-2 border-r border-white/10 last:border-r-0 bg-ppm-slate opacity-95">
+                      {m.substring(0, 3)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            </table>
+          </div>
 
-        {/* Body Table: scroll-synced horizontally */}
-        <div
-          ref={monthlyTableRef}
-          onScroll={handleMonthlyTableScroll}
-          className="overflow-x-auto border-x border-b border-slate-150 rounded-b-2xl custom-scrollbar-visible pb-2"
-        >
-          <table className="w-full border-collapse text-left table-fixed bg-white">
-            <colgroup>
-              <col className="w-[256px] min-w-[256px]" />
-              {months.map(m => (
-                <col key={m} className="w-[70px] min-w-[70px]" />
-              ))}
-            </colgroup>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {allItems.map((item, idx) => {
-                const isManual = item.isManual;
-                return (
-                  <tr key={idx} className="group hover:bg-slate-50/40 transition-colors">
-                    <td className="p-4 border-r border-slate-150/60 text-xs font-bold text-slate-700 w-[256px] break-words sticky left-0 bg-white group-hover:bg-slate-50 transition-colors shadow-[4px_0_8px_-4px_rgba(0,0,0,0.1)] z-10">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-1.5 animate-in fade-in duration-200">
-                          {item.code && (
-                            <span className="font-mono text-[9px] text-indigo-700 bg-indigo-50 border border-indigo-100/65 rounded px-1 py-0.5">
-                              {item.code}
-                            </span>
+          {/* Body Table: scroll-synced horizontally */}
+          <div
+            ref={monthlyTableRef}
+            onScroll={handleMonthlyTableScroll}
+            className="overflow-x-auto border-x border-b border-slate-200/80 rounded-b-2xl custom-scrollbar-visible pb-2"
+          >
+            <table className="w-full border-collapse text-left table-fixed bg-white">
+              <colgroup>
+                <col className="w-[300px] min-w-[300px]" />
+                {months.map(m => (
+                  <col key={m} className="w-[84px] min-w-[84px]" />
+                ))}
+              </colgroup>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {allItems.map((item, idx) => {
+                  const isManual = item.isManual;
+                  return (
+                    <tr key={idx} className="group hover:bg-slate-50/70 transition-colors">
+                      <td className="p-4 border-r border-slate-100 text-[12.5px] font-semibold text-slate-800 w-[300px] break-words sticky left-0 bg-white group-hover:bg-slate-50/90 transition-colors shadow-[4px_0_8px_-4px_rgba(0,0,0,0.08)] z-10 align-top">
+                        <div className="flex flex-col gap-2">
+                          {(item.code || isUserAssignedToSubKeg(item.name) || isManual) && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.code && (
+                                <span
+                                  className="font-mono text-[9px] font-bold rounded-md px-1.5 py-0.5"
+                                  style={{
+                                    backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                                    color: 'var(--theme-color-1, #0097fe)'
+                                  }}
+                                >
+                                  {item.code}
+                                </span>
+                              )}
+                              {isManual && (
+                                <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 text-[9px] font-extrabold rounded-md border border-amber-200/60 uppercase tracking-wider">
+                                  Manual
+                                </span>
+                              )}
+                              {isUserAssignedToSubKeg(item.name) && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200/80 cursor-help"
+                                  title="Anda Terikat Penugasan untuk Upload SKP di Sub-Kegiatan ini"
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                  <span>Penugasan Anda</span>
+                                </span>
+                              )}
+                            </div>
                           )}
-                          {isUserAssignedToSubKeg(item.name) && (
-                            <span
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500 text-white shadow-2xs cursor-help animate-pulse"
-                              title="Anda Terikat Penugasan untuk Upload SKP di Sub-Kegiatan ini"
-                            >
-                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span>
-                              <span>Penugasan Anda</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-start justify-between gap-2">
+
                           {editingManualItemName === item.name ? (
                             <div className="flex items-center gap-1.5 w-full">
                               <input
@@ -3431,64 +3498,63 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                                     setTempManualItemEditName('');
                                   }
                                 }}
-                                className="w-full px-2 py-1 text-xs border border-indigo-400 rounded-lg outline-none focus:ring-1 focus:ring-indigo-400/50 bg-white text-slate-800"
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-xl outline-none focus:border-[var(--theme-color-1)] bg-white text-slate-800"
                                 autoFocus
                               />
                               <button
                                 onClick={() => handleEditManualItem(item.name, tempManualItemEditName)}
-                                className="p-1 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors"
+                                className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                                 title="Simpan"
                               >
-                                <Check size={12} strokeWidth={2.5} />
+                                <Check size={13} strokeWidth={2.5} />
                               </button>
                               <button
                                 onClick={() => {
                                   setEditingManualItemName(null);
                                   setTempManualItemEditName('');
                                 }}
-                                className="p-1 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded transition-colors"
+                                className="p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                 title="Batal"
                               >
-                                <X size={12} />
+                                <X size={13} />
                               </button>
                             </div>
                           ) : (
                             <>
-                              <span className="leading-relaxed">{item.name}</span>
+                              <span className="leading-relaxed text-slate-800 font-semibold">{item.name}</span>
                               {!isPublic && (
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {isManual && (
-                                    <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 text-[8px] font-extrabold rounded border border-amber-100 uppercase tracking-wider">
-                                      Manual
-                                    </span>
-                                  )}
+                                <div className="inline-flex items-center gap-1 self-start bg-slate-50 border border-slate-100 rounded-lg px-1.5 py-0.5 opacity-75 group-hover:opacity-100 transition-opacity">
                                   <button
                                     onClick={() => {
                                       setEditingManualItemName(item.name);
                                       setTempManualItemEditName(item.name);
                                     }}
-                                    className="text-slate-300 hover:text-indigo-600 p-0.5 rounded transition-colors"
+                                    className="text-slate-400 hover:text-[var(--theme-color-1)] p-1 rounded transition-colors cursor-pointer"
                                     title="Ubah Nama"
                                   >
                                     <Pencil size={11} />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteManualItem(item.name)}
-                                    className="text-slate-300 hover:text-rose-500 p-0.5 rounded transition-colors"
+                                    className="text-slate-400 hover:text-rose-600 p-1 rounded transition-colors cursor-pointer"
                                     title="Hapus Butir SKP"
                                   >
                                     <Trash2 size={11} />
                                   </button>
                                   <button
                                     onClick={() => openAssignmentModal(item.name)}
-                                     className={`p-0.5 rounded transition-colors ${ customAssignments.find(ca => normalizeStr(ca.butir_skp) === normalizeStr(item.name) && ca.target_scope !== 'bidang') ? 'text-indigo-500 hover:text-indigo-700' : 'text-slate-300 hover:text-indigo-500' }`}
+                                    className={`p-1 rounded transition-colors cursor-pointer ${
+                                      customAssignments.find(ca => normalizeStr(ca.butir_skp) === normalizeStr(item.name) && ca.target_scope !== 'bidang')
+                                        ? 'text-[var(--theme-color-1)]'
+                                        : 'text-slate-400 hover:text-[var(--theme-color-1)]'
+                                    }`}
                                     title="Atur Penugasan Orang/Tim"
                                   >
                                     <Settings2 size={11} />
                                   </button>
                                   <button
                                     onClick={() => setSkpConfigModalState({ isOpen: true, butirSkpName: item.name })}
-                                    className="p-0.5 rounded transition-colors text-amber-500 hover:text-amber-700"
+                                    className="p-1 rounded transition-colors text-amber-500 hover:text-amber-700 cursor-pointer"
                                     title="Atur Bulan Aktif & Tipe Target (Progress / Output) SKP"
                                   >
                                     <Calendar size={11} />
@@ -3498,8 +3564,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                             </>
                           )}
                         </div>
-                      </div>
-                    </td>
+                      </td>
                     {months.map(month => {
                       const monthIndex = months.indexOf(month) + 1;
                       const monthConfig = getSkpMonthConfigForButir(item.name, monthIndex);
@@ -3509,7 +3574,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
                       if (!monthConfig.is_active) {
                         return (
-                          <td key={month} className="p-3 border-r border-slate-150/60 last:border-r-0 text-center align-middle relative bg-slate-50/40 select-none">
+                          <td key={month} className="py-3 px-2 border-r border-slate-100 last:border-r-0 text-center align-middle relative bg-slate-50/50 select-none">
                             <span className="text-[11px] font-bold text-slate-300 font-mono" title="Bulan Non-Aktif">-</span>
                           </td>
                         );
@@ -3537,8 +3602,8 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                       }
 
                       return (
-                        <td key={month} className="p-3 border-r border-slate-150/60 last:border-r-0 text-center align-middle relative cursor-help">
-                          <div className="flex flex-col items-center justify-center gap-1">
+                        <td key={month} className="py-3 px-2 border-r border-slate-100 last:border-r-0 text-center align-middle relative cursor-help">
+                          <div className="flex flex-col items-center justify-center gap-1.5">
                             {/* Row 1: Lihat | Copy Button */}
                             <div className="flex items-center justify-center gap-1">
                               <button
@@ -3546,20 +3611,21 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                                   setHoveredPerencanaan(null);
                                   openDetail(monthlySelectedYear, 'upload', monthIndex, item.name);
                                 }}
-                                className="text-[10px] font-extrabold text-blue-700 hover:text-blue-900 transition-colors"
+                                className="text-[10px] font-bold hover:underline transition-colors cursor-pointer"
+                                style={{ color: 'var(--theme-color-1, #0097fe)' }}
                               >
                                 Lihat
                               </button>
-                              <span className="text-slate-300 text-[10px]">|</span>
+                              <span className="text-slate-200 text-[10px]">|</span>
                               <button
                                 onClick={() => {
                                   const publicLink = `${window.location.origin}${window.location.pathname}?view_public_docs=true&tahun=${monthlySelectedYear}&bidang_id=${selectedBidangId || 1}&bulan=${monthIndex}&butir_skp=${encodeURIComponent(item.name)}`;
                                   handleCopyLink(publicLink, cellKey);
                                 }}
-                                className={`p-1 transition-all ${
+                                className={`p-1 rounded transition-all cursor-pointer ${
                                   isCopied
                                     ? 'text-emerald-600'
-                                    : 'text-slate-950 hover:text-indigo-600 hover:scale-105 active:scale-95'
+                                    : 'text-slate-400 hover:text-[var(--theme-color-1)] hover:scale-105 active:scale-95'
                                 }`}
                                 title={isCopied ? 'Tersalin!' : 'Salin Tautan Publik'}
                               >
@@ -3571,7 +3637,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                             <span
                               data-tooltip-trigger="audit"
                               onClick={(e) => handlePerencanaanClick(e, monthlySelectedYear, 'upload', monthIndex, item.name)}
-                              className={`px-1.5 py-0.5 rounded-lg border text-[9px] font-black cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-1 mt-0.5 ${badgeClass}`}
+                              className={`px-2 py-0.5 rounded-lg border text-[10px] font-black tabular-nums cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-1 mt-0.5 ${badgeClass}`}
                               title={`Rasio Berkas Diunggah Pegawai: ${percent.toFixed(1)}%`}
                             >
                               <svg className="w-2.5 h-2.5 shrink-0 transform -rotate-90" viewBox="0 0 36 36">
@@ -3621,10 +3687,12 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
     // 1. Calculate overall stats for pie chart
     const bidKey = `${monthlySelectedYear}_${selectedBidangId || 1}`;
+    const deletedSet = new Set((deletedSkpItems[bidKey] || []).map(normalizeStr));
     const subActivities = getSubActivitiesForBidang(selectedBidangId || 1)
-      .filter(item => !(deletedSkpItems[bidKey] || []).includes(item.name));
+      .filter(item => !deletedSet.has(normalizeStr(item.name)));
+    const subActivityNormSet = new Set(subActivities.map(item => normalizeStr(item.name)));
     const manualItems = getManualItemsForBidang(selectedBidangId || 1, monthlySelectedYear)
-      .filter(name => !(deletedSkpItems[bidKey] || []).includes(name));
+      .filter(name => !deletedSet.has(normalizeStr(name)) && !subActivityNormSet.has(normalizeStr(name)));
     const allItems = [...subActivities.map(item => item.name), ...manualItems];
 
     let totalCells = 0;
@@ -3666,7 +3734,10 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           <div className="md:col-span-6 bg-white rounded-[32px] border border-slate-100 shadow-xl shadow-slate-150/10 p-5 flex flex-col justify-between">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 shadow-sm shrink-0">
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm shrink-0 ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'}`}
+                  style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+                >
                   <FileSpreadsheet size={22} />
                 </div>
                 <div>
@@ -3682,7 +3753,8 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
               {!isPublic && (
                 <button
                   onClick={() => setIsAddingManualItem(true)}
-                  className="px-4.5 py-2 text-xs font-black rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 shadow-md shadow-indigo-600/10 hover:scale-[1.02] active:scale-[0.98] transition-all"
+                  className={`px-4.5 py-2 text-xs font-black rounded-xl hover:brightness-95 ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} flex items-center gap-1.5 shadow-sm hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer`}
+                  style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
                 >
                   <Plus size={14} />
                   <span>Tambah Butir SKP</span>
@@ -3803,22 +3875,30 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           {!isPublic && (
             <button
               onClick={() => setActiveTab('summary')}
-              className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 ${
+              className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer ${
                 activeTab === 'summary'
-                  ? 'border-indigo-600 text-indigo-900 font-extrabold'
+                  ? 'font-extrabold'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
+              style={activeTab === 'summary' ? {
+                borderColor: 'var(--theme-color-1, #0097fe)',
+                color: 'var(--theme-color-1, #0097fe)'
+              } : undefined}
             >
               Summary View SKP
             </button>
           )}
           <button
             onClick={() => setActiveTab('monthly_docs')}
-            className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 ${
+            className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer ${
               activeTab === 'monthly_docs'
-                ? 'border-indigo-600 text-indigo-900 font-extrabold'
+                ? 'font-extrabold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
+            style={activeTab === 'monthly_docs' ? {
+              borderColor: 'var(--theme-color-1, #0097fe)',
+              color: 'var(--theme-color-1, #0097fe)'
+            } : undefined}
           >
             Link / Bahan Upload
           </button>
@@ -3829,9 +3909,9 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           {!isPublic && (
             <button
               onClick={openHistoryModal}
-              className="flex items-center gap-1.5 px-4.5 py-2 text-xs font-black rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 shadow-sm transition-all"
+              className="flex items-center gap-1.5 px-4.5 py-2 text-xs font-black rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 shadow-sm transition-all cursor-pointer"
             >
-              <History size={14} className="text-indigo-600" />
+              <History size={14} style={{ color: 'var(--theme-color-1, #0097fe)' }} />
               <span>Riwayat Perubahan</span>
             </button>
           )}
@@ -5005,96 +5085,228 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         </div>
       )}
 
-      {/* SKP Edit History Logs Modal */}
-      {isHistoryOpen && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-[1000] p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl w-full max-w-4xl shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className={`p-6 bg-ppm-slate ${theme1TextColor} flex items-center justify-between shrink-0 select-none`}>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-current/10 rounded-xl flex items-center justify-center text-current">
-                  <History size={20} />
+      {/* SKP Edit History Logs Modal (2 Panels) */}
+      {isHistoryOpen && (() => {
+        const isButirAction = (log: any) =>
+          log.kategori === 'butir_skp' || ['tambah_butir', 'edit_butir', 'hapus_butir'].includes(log.aksi);
+        const butirLogs = historyList.filter(isButirAction);
+        const fileLogs = historyList.filter(log => !isButirAction(log));
+        const activeLogs = historyTab === 'butir' ? butirLogs : fileLogs;
+
+        const getActionBadge = (aksi: string) => {
+          switch (aksi) {
+            case 'tambah_butir':
+              return { label: 'Tambah', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+            case 'edit_butir':
+              return { label: 'Edit', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+            case 'hapus_butir':
+              return { label: 'Hapus', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+            case 'upload':
+              return { label: 'Upload', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+            default:
+              return { label: aksi || 'Hapus', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+          }
+        };
+
+        return (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-[1000] p-3 sm:p-5 animate-in fade-in duration-200">
+            <div className="bg-white rounded-3xl w-[96vw] max-w-[1440px] shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200">
+              {/* Modal Header */}
+              <div className="px-6 py-4 border-b border-slate-100 bg-white flex items-center justify-between gap-4 shrink-0 select-none">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-xs ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'}`}
+                    style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+                  >
+                    <History size={19} strokeWidth={2.4} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                      Riwayat Perubahan SKP
+                    </h3>
+                    <p className="text-xs font-semibold text-slate-400 mt-0.5">
+                      Tahun {activeTab === 'summary' ? selectedYear : monthlySelectedYear} • Bidang {getBidangSingkatan(selectedBidangId).toUpperCase()}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-black uppercase tracking-wider">
-                    Riwayat Perubahan SKP
-                  </h3>
-                  <p className="text-[10px] opacity-75 font-bold uppercase tracking-wider mt-0.5">
-                    Tahun {activeTab === 'summary' ? selectedYear : monthlySelectedYear} - Bidang {getBidangSingkatan(selectedBidangId).toUpperCase()}
-                  </p>
+                <button
+                  onClick={() => setIsHistoryOpen(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                  title="Tutup"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* 2-Panel Modal Body */}
+              <div className="p-5 sm:p-6 overflow-y-auto flex-1 bg-slate-50/50 flex flex-col lg:flex-row gap-5 sm:gap-6 custom-scrollbar">
+                {/* Left Panel: Category Switcher */}
+                <div className="w-full lg:w-64 shrink-0 space-y-3">
+                  <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2.5">
+                    <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider px-1">
+                      Jenis Riwayat
+                    </p>
+
+                    {[
+                      {
+                        key: 'butir' as const,
+                        title: 'Perubahan Butir SKP',
+                        desc: 'Riwayat tambah, edit nama, dan hapus butir SKP',
+                        count: butirLogs.length,
+                        icon: <Pencil size={15} />
+                      },
+                      {
+                        key: 'file' as const,
+                        title: 'Riwayat Perubahan File',
+                        desc: 'Riwayat upload & hapus berkas seluruh butir SKP',
+                        count: fileLogs.length,
+                        icon: <FileText size={15} />
+                      }
+                    ].map(opt => {
+                      const isSelected = historyTab === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setHistoryTab(opt.key)}
+                          className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                            isSelected
+                              ? 'shadow-xs'
+                              : 'border-slate-100 hover:border-slate-200 hover:bg-slate-50/70 bg-white'
+                          }`}
+                          style={isSelected ? {
+                            borderColor: 'var(--theme-color-1, #0097fe)',
+                            backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)'
+                          } : undefined}
+                        >
+                          <div
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border mt-0.5 ${
+                              isSelected ? 'border-transparent' : 'bg-slate-50 text-slate-500 border-slate-100'
+                            }`}
+                            style={isSelected ? {
+                              backgroundColor: 'var(--theme-color-1, #0097fe)',
+                              color: theme2TextColor === 'text-slate-900' ? '#0f172a' : '#ffffff'
+                            } : undefined}
+                          >
+                            {opt.icon}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-xs font-bold ${isSelected ? '' : 'text-slate-800'}`}
+                                style={isSelected ? { color: 'var(--theme-color-1, #0097fe)' } : undefined}
+                              >
+                                {opt.title}
+                              </span>
+                              <span
+                                className="text-[10px] font-black px-2 py-0.5 rounded-full shrink-0"
+                                style={isSelected ? {
+                                  backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 15%, #ffffff)',
+                                  color: 'var(--theme-color-1, #0097fe)'
+                                } : {
+                                  backgroundColor: '#f1f5f9',
+                                  color: '#64748b'
+                                }}
+                              >
+                                {opt.count}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-400 mt-1 leading-snug">{opt.desc}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right Panel: History Table */}
+                <div className="flex-1 min-w-0 bg-white rounded-2xl border border-slate-100 shadow-2xs flex flex-col overflow-hidden min-h-[460px]">
+                  <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-white shrink-0">
+                    <span className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                      {historyTab === 'butir' ? 'Log Perubahan Butir SKP' : 'Log Perubahan File Seluruh Butir SKP'}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-400">
+                      {activeLogs.length} catatan
+                    </span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto overflow-x-hidden max-h-[64vh] custom-scrollbar">
+                    {isHistoryLoading ? (
+                      <div className="flex flex-col items-center justify-center py-20 gap-2.5">
+                        <Loader2 size={24} className="animate-spin text-indigo-500" />
+                        <span className="text-xs text-slate-400 font-bold">Memuat riwayat...</span>
+                      </div>
+                    ) : activeLogs.length > 0 ? (
+                      <table className="w-full table-fixed text-left border-collapse">
+                        <thead className="sticky top-0 bg-slate-50 z-10 border-b border-slate-100">
+                          <tr className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                            <th className="py-3.5 px-3 pl-5 w-28">Tanggal</th>
+                            <th className="py-3.5 px-3 w-36">Pengguna</th>
+                            <th className="py-3.5 px-3 w-20 text-center">Aksi</th>
+                            <th className="py-3.5 px-3 w-44">Butir SKP</th>
+                            <th className="py-3.5 px-4 pr-5">Keterangan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-700">
+                          {activeLogs.map(log => {
+                            const badge = getActionBadge(log.aksi);
+                            return (
+                              <tr key={log.id} className="hover:bg-slate-50/60 transition-colors align-top">
+                                <td className="py-3.5 px-3 pl-5 text-slate-400 font-medium text-[11px]">
+                                  {new Date(log.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+                                </td>
+                                <td className="py-3.5 px-3 text-slate-800 font-bold break-words">
+                                  {log.user_nama || 'Sistem'}
+                                </td>
+                                <td className="py-3.5 px-3 text-center">
+                                  <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border inline-block ${badge.cls}`}>
+                                    {badge.label}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-3 text-slate-700 text-[11px] leading-relaxed break-words" title={log.butir_skp || '-'}>
+                                  <span className="line-clamp-2">{log.butir_skp || '-'}</span>
+                                </td>
+                                <td className="py-3.5 px-4 pr-5 text-slate-500 font-medium text-[11px] leading-relaxed break-words" title={log.keterangan}>
+                                  {log.keterangan}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center py-16 px-6 text-center text-slate-400">
+                        <History size={28} className="text-slate-300 mb-2" />
+                        <p className="text-xs font-bold text-slate-600">
+                          {historyTab === 'butir'
+                            ? 'Belum ada riwayat perubahan butir SKP'
+                            : 'Belum ada riwayat perubahan file'}
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          {historyTab === 'butir'
+                            ? 'Aktivitas tambah, edit nama, dan hapus butir SKP akan tercatat di sini.'
+                            : 'Aktivitas upload dan hapus berkas pada butir SKP akan tercatat di sini.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-              <button 
-                onClick={() => setIsHistoryOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-current/10 text-current opacity-70 hover:opacity-100 transition-colors"
-              >
-                <X size={18} />
-              </button>
-            </div>
 
-            {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-4 max-h-[60vh] custom-scrollbar">
-              {isHistoryLoading ? (
-                <div className="flex flex-col items-center justify-center py-12 gap-2">
-                  <Loader2 size={24} className="animate-spin text-indigo-500" />
-                  <span className="text-xs text-slate-400 font-bold">Memuat riwayat...</span>
-                </div>
-              ) : historyList.length > 0 ? (
-                <div className="overflow-hidden border border-slate-100 rounded-2xl bg-white shadow-xs">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 text-[10px] font-black text-slate-500 uppercase tracking-widest border-b border-slate-100">
-                        <th className="p-3 pl-4">Tanggal</th>
-                        <th className="p-3">Pengguna</th>
-                        <th className="p-3">Aksi</th>
-                        <th className="p-3">Detail</th>
-                        <th className="p-3 pr-4">Keterangan</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-50 text-[11px] font-bold text-slate-700">
-                      {historyList.map(log => (
-                        <tr key={log.id} className="hover:bg-slate-50/40 transition-colors">
-                          <td className="p-3 pl-4 text-slate-400 font-medium whitespace-nowrap">
-                            {new Date(log.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
-                          </td>
-                          <td className="p-3 text-slate-800">{log.user_nama || 'Sistem'}</td>
-                          <td className="p-3">
-                            <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${
-                              log.aksi === 'upload' ? 'text-emerald-400 border-emerald-500/20' : 'text-rose-400 border-rose-500/20'
-                            }`}>
-                              {log.aksi}
-                            </span>
-                          </td>
-                          <td className="p-3 max-w-[200px] truncate">
-                            {log.aksi}
-                          </td>
-                          <td className="p-3 max-w-[250px] truncate text-slate-500 font-medium" title={log.keterangan}>
-                            {log.keterangan}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="text-center py-8 text-slate-400 text-xs italic">
-                  Belum ada riwayat aktivitas untuk bidang ini.
-                </div>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className={`p-5 bg-ppm-slate ${theme1TextColor} border-t border-slate-100/10 flex justify-end shrink-0 select-none`}>
-              <button
-                onClick={() => setIsHistoryOpen(false)}
-                className={`px-5 py-2.5 bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 rounded-xl font-bold text-xs transition-all active:scale-95 cursor-pointer`}
-              >
-                Tutup
-              </button>
+              {/* Modal Footer */}
+              <div className="px-6 py-4 bg-white border-t border-slate-100 flex justify-end shrink-0 select-none">
+                <button
+                  onClick={() => setIsHistoryOpen(false)}
+                  className={`px-5 py-2.5 ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 rounded-xl font-black text-xs transition-all active:scale-95 cursor-pointer shadow-sm`}
+                  style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+                >
+                  Tutup
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* DETAILED MONTHLY DOCUMENTS (LINK / BAHAN UPLOAD) POP UP */}
       {isMonthlyDocsModalOpen && monthlySelectedYear && (
@@ -6002,231 +6214,370 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
       {/* CUSTOM ASSIGNMENT MODAL */}
       {assignmentModalOpen && assignmentButirSkp && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[200] p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className={`p-5 bg-ppm-slate ${theme1TextColor} flex items-center justify-between`}>
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 bg-current/10 rounded-lg flex items-center justify-center text-current">
-                  <Target size={18} />
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[200] p-4 sm:p-6 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-5xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200">
+            {/* Modal Header (Clean style matching Quick Access card) */}
+            <div className="px-6 py-4 border-b border-slate-100 bg-white flex items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-xs ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'}`}
+                  style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+                >
+                  <Target size={18} strokeWidth={2.4} />
                 </div>
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider">Atur Penugasan Butir SKP</h3>
-                  <p className="text-[10px] opacity-75 font-bold mt-0.5 max-w-xs truncate">{assignmentButirSkp}</p>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-slate-800 tracking-tight uppercase">
+                    Atur Penugasan Butir SKP
+                  </h3>
+                  <p className="text-xs font-semibold text-slate-400 mt-0.5 truncate max-w-2xl" title={assignmentButirSkp}>
+                    {assignmentButirSkp}
+                  </p>
                 </div>
               </div>
-              <button onClick={() => setAssignmentModalOpen(false)} className="p-1.5 rounded-lg hover:bg-current/10 text-current opacity-70 hover:opacity-100 transition-colors">
+              <button
+                onClick={() => setAssignmentModalOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+                title="Tutup"
+              >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              {/* Direct Month & Target Config Banner */}
-              <button
-                type="button"
-                onClick={() => {
-                  const targetName = assignmentButirSkp;
-                  setAssignmentModalOpen(false);
-                  setSkpConfigModalState({ isOpen: true, butirSkpName: targetName });
-                }}
-                className="w-full p-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold rounded-2xl transition-all flex items-center justify-between cursor-pointer active:scale-98 shadow-2xs"
-              >
-                <div className="flex items-center gap-2">
-                  <Calendar size={15} className="text-amber-600" />
-                  <span>Atur Bulan Aktif & Tipe Target (Progress / Output)</span>
-                </div>
-                <span className="text-[10px] bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full font-black uppercase">Setting Bulan</span>
-              </button>
-
-              {/* Scope Selection */}
-              <div>
-                <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Scope Penugasan</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { value: 'bidang', label: 'Seluruh Bidang', desc: 'Semua PNS & PPPK di bidang ini', icon: <Users size={14} /> },
-                    { value: 'tim', label: 'Spesifik Tim', desc: 'Anggota tim kerja tertentu', icon: <UserCheck size={14} /> },
-                    { value: 'peran', label: 'Katim / Kabid', desc: 'Hanya jabatan struktural', icon: <Building size={14} /> },
-                    { value: 'individu', label: 'Per Individu', desc: 'Satu atau beberapa orang', icon: <Target size={14} /> },
-                  ].map(opt => (
-                    <button
-                      key={opt.value}
-                      onClick={() => {
-                        if (assignmentTargetScope !== opt.value) {
-                          setAssignmentTargetScope(opt.value as any);
-                          setAssignmentTargetId(null);
-                          setAssignmentPegawaiIds([]);
-                        }
-                      }}
-                      className={`p-3 rounded-xl border-2 text-left transition-all ${
-                        assignmentTargetScope === opt.value
-                          ? 'border-indigo-500 bg-indigo-50'
-                          : 'border-slate-100 hover:border-slate-200 bg-white'
-                      }`}
-                    >
-                      <div className={`flex items-center gap-1.5 mb-1 font-black text-[11px] ${ assignmentTargetScope === opt.value ? 'text-indigo-700' : 'text-slate-700' }`}>
-                        {opt.icon} {opt.label}
+            {/* 2-Panel Modal Body */}
+            <div className="p-6 overflow-y-auto flex-1 bg-slate-50/50 grid grid-cols-1 lg:grid-cols-12 gap-6 custom-scrollbar">
+              {/* Left Panel: Month Config & Scope Selection */}
+              <div className="lg:col-span-5 space-y-4">
+                {/* Direct Month & Target Config Card */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetName = assignmentButirSkp;
+                    setAssignmentModalOpen(false);
+                    setSkpConfigModalState({ isOpen: true, butirSkpName: targetName });
+                  }}
+                  className="w-full p-4 bg-white hover:border-amber-300 border border-slate-100 rounded-2xl shadow-2xs hover:shadow-sm transition-all flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] text-left group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
+                      <Calendar size={17} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-800 group-hover:text-amber-700 transition-colors">
+                        Pengaturan Bulan & Target
                       </div>
-                      <p className="text-[10px] text-slate-400">{opt.desc}</p>
-                    </button>
-                  ))}
+                      <div className="text-[11px] font-medium text-slate-400 mt-0.5">
+                        Atur bulan aktif & tipe Progress / Output
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] bg-amber-50 text-amber-700 border border-amber-200/80 px-2.5 py-1 rounded-xl font-black uppercase tracking-wide shrink-0">
+                    Setting Bulan
+                  </span>
+                </button>
+
+                {/* Scope Selection Card */}
+                <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Scope Penugasan</p>
+                    <span className="text-[10px] font-semibold text-slate-400">Pilih cakupan target</span>
+                  </div>
+                  <div className="space-y-2">
+                    {[
+                      { value: 'bidang', label: 'Seluruh Bidang', desc: 'Semua PNS & PPPK di bidang ini', icon: <Users size={15} /> },
+                      { value: 'peran', label: 'Katim / Kabid', desc: 'Hanya jabatan struktural', icon: <Building size={15} /> },
+                      { value: 'tim', label: 'Spesifik Tim', desc: 'Anggota tim kerja tertentu', icon: <UserCheck size={15} /> },
+                      { value: 'individu', label: 'Per Individu', desc: 'Satu atau beberapa orang', icon: <Target size={15} /> },
+                    ].map(opt => {
+                      const isSelected = assignmentTargetScope === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          onClick={() => {
+                            if (assignmentTargetScope !== opt.value) {
+                              const nextScope = opt.value as 'bidang' | 'peran' | 'tim' | 'individu';
+                              setAssignmentTargetScope(nextScope);
+                              if (nextScope === 'bidang' || nextScope === 'peran') {
+                                setAssignmentTargetId(null);
+                                setAssignmentPegawaiIds(getPegawaiIdsForScope(nextScope));
+                              }
+                            }
+                          }}
+                          className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                            isSelected
+                              ? 'shadow-xs'
+                              : 'border-slate-100 hover:border-slate-200 hover:bg-slate-50/70 bg-white'
+                          }`}
+                          style={isSelected ? {
+                            borderColor: 'var(--theme-color-1, #0097fe)',
+                            backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)'
+                          } : undefined}
+                        >
+                          <div
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+                              isSelected ? 'border-transparent' : 'bg-slate-50 text-slate-500 border-slate-100'
+                            }`}
+                            style={isSelected ? {
+                              backgroundColor: 'var(--theme-color-1, #0097fe)',
+                              color: theme2TextColor === 'text-slate-900' ? '#0f172a' : '#ffffff'
+                            } : undefined}
+                          >
+                            {opt.icon}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`text-xs font-bold ${isSelected ? '' : 'text-slate-800'}`}
+                              style={isSelected ? { color: 'var(--theme-color-1, #0097fe)' } : undefined}
+                            >
+                              {opt.label}
+                            </div>
+                            <p className="text-[11px] text-slate-400 mt-0.5">{opt.desc}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {/* Tim selector */}
-              {assignmentTargetScope === 'tim' && (
-                <div className="space-y-4">
-                  <div>
-                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Pilih Tim Kerja</p>
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                      {(() => {
-                        const teamsMap = new Map<number, string>();
-                        dbPegawaiList
-                          .filter(p => p.sub_bidang_id && (!selectedBidangId || Number(p.bidang_id) === selectedBidangId))
-                          .forEach(p => {
-                            const teamId = Number(p.sub_bidang_id);
-                            if (!teamsMap.has(teamId)) {
-                              const rawName = p.sub_bidang_nama?.split(',')[0] || `Tim ${teamId}`;
-                              teamsMap.set(teamId, rawName.replace(/\s+/g, ' ').trim());
-                            }
-                          });
-
-                        return Array.from(teamsMap.entries()).map(([teamId, teamNama]) => (
-                          <button
-                            key={teamId}
-                            onClick={() => {
-                              setAssignmentTargetId(teamId);
-                              const teamMemberIds = dbPegawaiList
-                                .filter(p => {
-                                  if (selectedBidangId && Number(p.bidang_id) !== selectedBidangId) return false;
-                                  const pSubBidangId = Number(p.sub_bidang_id);
-                                  const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
-                                    ? (p as any).sub_bidang_ids.map(Number)
-                                    : (pSubBidangId ? [pSubBidangId] : []);
-                                  return pSubBidangIds.includes(teamId);
-                                })
-                                .map(p => Number(p.id));
-                              setAssignmentPegawaiIds(teamMemberIds);
-                            }}
-                            className={`w-full p-3 rounded-xl border-2 text-left text-[11px] font-black transition-all ${
-                              assignmentTargetId === teamId ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-100 text-slate-600 hover:border-slate-200'
-                            }`}
-                          >
-                            {teamNama}
-                          </button>
-                        ));
-                      })()}
+              {/* Right Panel: Target Details / Team & Employee Picker */}
+              <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-100 shadow-2xs flex flex-col min-h-[380px]">
+                {(assignmentTargetScope === 'bidang' || assignmentTargetScope === 'peran') && (
+                  <div className="flex-1 flex flex-col justify-center items-center text-center p-8 rounded-2xl bg-slate-50/70 border border-dashed border-slate-200">
+                    <div
+                      className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3.5 shadow-2xs"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 12%, #ffffff)',
+                        color: 'var(--theme-color-1, #0097fe)'
+                      }}
+                    >
+                      {assignmentTargetScope === 'bidang' ? <Users size={24} /> : <Building size={24} />}
                     </div>
+                    <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                      {assignmentTargetScope === 'bidang' ? 'Penugasan Seluruh Bidang' : 'Penugasan Katim / Kabid'}
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-2 max-w-md leading-relaxed">
+                      {assignmentTargetScope === 'bidang'
+                        ? 'Butir SKP ini akan ditugaskan kepada seluruh pegawai PNS dan PPPK Penuh Waktu aktif pada bidang terpilih.'
+                        : 'Butir SKP ini hanya akan ditugaskan kepada pejabat struktural (Kepala Bidang / Ketua Tim) pada bidang terpilih.'}
+                    </p>
                   </div>
+                )}
 
-                  {/* Extra & Team Members Checklist */}
-                  {assignmentTargetId !== null && (
-                    <div className="pt-3 border-t border-slate-100">
-                      <div className="flex items-center justify-between mb-1">
-                        <p className="text-[10px] font-black text-slate-600 uppercase tracking-wider">
-                          Daftar Pegawai
-                        </p>
-                        <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                          {assignmentPegawaiIds.length} pegawai terpilih
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mb-2">
-                        Anggota tim otomatis tercentang. Anda dapat mencentang atau menghilangkan centang (uncheck) pegawai mana saja.
-                      </p>
-                      <div className="space-y-1 max-h-40 overflow-y-auto">
-                        {dbPegawaiList
-                          .filter(p => !selectedBidangId || Number(p.bidang_id) === selectedBidangId)
-                          .sort((a,b) => a.nama_lengkap?.localeCompare(b.nama_lengkap))
-                          .map(p => {
-                            const pid = Number(p.id);
-                            const pSubBidangId = Number(p.sub_bidang_id);
-                            const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
-                              ? (p as any).sub_bidang_ids.map(Number)
-                              : (pSubBidangId ? [pSubBidangId] : []);
-                            const isTeamMember = pSubBidangIds.includes(Number(assignmentTargetId));
-                            const selected = assignmentPegawaiIds.includes(pid);
+                {/* Tim selector */}
+                {assignmentTargetScope === 'tim' && (
+                  <div className="flex flex-col flex-1 space-y-4">
+                    <div>
+                      <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2.5">Pilih Tim Kerja</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1 custom-scrollbar">
+                        {(() => {
+                          const teamsMap = new Map<number, string>();
+                          dbPegawaiList
+                            .filter(p => p.sub_bidang_id && (!selectedBidangId || Number(p.bidang_id) === selectedBidangId))
+                            .forEach(p => {
+                              const teamId = Number(p.sub_bidang_id);
+                              if (!teamsMap.has(teamId)) {
+                                const rawName = p.sub_bidang_nama?.split(',')[0] || `Tim ${teamId}`;
+                                teamsMap.set(teamId, rawName.replace(/\s+/g, ' ').trim());
+                              }
+                            });
 
+                          return Array.from(teamsMap.entries()).map(([teamId, teamNama]) => {
+                            const isTeamSelected = assignmentTargetId === teamId;
                             return (
                               <button
-                                key={p.id}
+                                key={teamId}
                                 onClick={() => {
-                                  setAssignmentPegawaiIds(prev =>
-                                    selected ? prev.filter(x => x !== pid) : [...prev, pid]
-                                  );
+                                  setAssignmentTargetId(teamId);
+                                  const teamMemberIds = dbPegawaiList
+                                    .filter(p => {
+                                      if (selectedBidangId && Number(p.bidang_id) !== selectedBidangId) return false;
+                                      const pSubBidangId = Number(p.sub_bidang_id);
+                                      const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
+                                        ? (p as any).sub_bidang_ids.map(Number)
+                                        : (pSubBidangId ? [pSubBidangId] : []);
+                                      return pSubBidangIds.includes(teamId);
+                                    })
+                                    .map(p => Number(p.id));
+                                  setAssignmentPegawaiIds(teamMemberIds);
                                 }}
-                                className={`w-full p-2.5 rounded-xl border-2 text-left text-[11px] transition-all flex items-center justify-between cursor-pointer ${
-                                  selected ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-black' : 'border-slate-100 text-slate-600 hover:border-slate-200 font-semibold'
+                                className={`w-full p-3 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer ${
+                                  isTeamSelected ? 'shadow-2xs' : 'border-slate-100 text-slate-700 hover:border-slate-200 hover:bg-slate-50'
                                 }`}
+                                style={isTeamSelected ? {
+                                  borderColor: 'var(--theme-color-1, #0097fe)',
+                                  backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 8%, #ffffff)',
+                                  color: 'var(--theme-color-1, #0097fe)'
+                                } : undefined}
                               >
-                                <div className="flex items-center gap-2 truncate">
-                                  <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 ${ selected ? 'border-indigo-500 bg-indigo-500' : 'border-slate-300' }`}>
-                                    {selected && <Check size={10} className="text-white" />}
-                                  </div>
-                                  <span className="truncate">{p.nama_lengkap}</span>
-                                </div>
-                                {isTeamMember && (
-                                  <span className="text-[9px] font-bold text-indigo-600 bg-indigo-100/70 px-1.5 py-0.5 rounded ml-2 shrink-0">
-                                    Anggota Tim
-                                  </span>
-                                )}
+                                {teamNama}
                               </button>
                             );
-                          })}
+                          });
+                        })()}
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
 
-              {/* Individu selector */}
-              {assignmentTargetScope === 'individu' && (
-                <div>
-                  <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2">Pilih Pegawai ({assignmentPegawaiIds.length} dipilih)</p>
-                  <div className="space-y-1 max-h-48 overflow-y-auto">
-                    {dbPegawaiList
-                      .filter(p => !selectedBidangId || Number(p.bidang_id) === selectedBidangId)
-                      .sort((a,b) => a.nama_lengkap?.localeCompare(b.nama_lengkap))
-                      .map(p => {
-                        const selected = assignmentPegawaiIds.includes(Number(p.id));
-                        return (
-                          <button
-                            key={p.id}
-                            onClick={() => {
-                              const pid = Number(p.id);
-                              setAssignmentPegawaiIds(prev =>
-                                selected ? prev.filter(x => x !== pid) : [...prev, pid]
-                              );
+                    {/* Extra & Team Members Checklist */}
+                    {assignmentTargetId !== null ? (
+                      <div className="pt-4 border-t border-slate-100 flex-1 flex flex-col">
+                        <div className="flex items-center justify-between mb-1">
+                          <p className="text-[11px] font-black text-slate-600 uppercase tracking-wider">
+                            Daftar Pegawai
+                          </p>
+                          <span
+                            className="text-[11px] font-bold px-2.5 py-0.5 rounded-full"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                              color: 'var(--theme-color-1, #0097fe)'
                             }}
-                            className={`w-full p-2.5 rounded-xl border-2 text-left text-[11px] transition-all flex items-center gap-2 ${
-                              selected ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-black' : 'border-slate-100 text-slate-600 hover:border-slate-200 font-semibold'
-                            }`}
                           >
-                            <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 ${ selected ? 'border-indigo-500 bg-indigo-500' : 'border-slate-300' }`}>
-                              {selected && <Check size={10} className="text-white" />}
-                            </div>
-                            {p.nama_lengkap}
-                          </button>
-                        );
-                      })}
-                  </div>
-                </div>
-              )}
+                            {assignmentPegawaiIds.length} pegawai terpilih
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mb-3">
+                          Anggota tim otomatis tercentang. Anda dapat mencentang atau menghilangkan centang pegawai mana saja.
+                        </p>
+                        <div className="divide-y divide-slate-100 rounded-2xl border border-slate-100 overflow-y-auto max-h-64 custom-scrollbar bg-white">
+                          {dbPegawaiList
+                            .filter(p => !selectedBidangId || Number(p.bidang_id) === selectedBidangId)
+                            .sort((a,b) => a.nama_lengkap?.localeCompare(b.nama_lengkap))
+                            .map(p => {
+                              const pid = Number(p.id);
+                              const pSubBidangId = Number(p.sub_bidang_id);
+                              const pSubBidangIds = Array.isArray((p as any).sub_bidang_ids)
+                                ? (p as any).sub_bidang_ids.map(Number)
+                                : (pSubBidangId ? [pSubBidangId] : []);
+                              const isTeamMember = pSubBidangIds.includes(Number(assignmentTargetId));
+                              const selected = assignmentPegawaiIds.includes(pid);
 
-              {/* Actions */}
-              <div className="flex gap-3 pt-2">
+                              return (
+                                <button
+                                  key={p.id}
+                                  onClick={() => {
+                                    setAssignmentPegawaiIds(prev =>
+                                      selected ? prev.filter(x => x !== pid) : [...prev, pid]
+                                    );
+                                  }}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs transition-colors flex items-center justify-between gap-3 hover:bg-slate-50 cursor-pointer"
+                                  style={selected ? {
+                                    backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 5%, #ffffff)'
+                                  } : undefined}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div
+                                      className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${selected ? 'border-transparent' : 'border-slate-300 bg-white'}`}
+                                      style={selected ? { backgroundColor: 'var(--theme-color-1, #0097fe)' } : undefined}
+                                    >
+                                      {selected && <Check size={11} className="text-white" strokeWidth={3} />}
+                                    </div>
+                                    <span className={`truncate ${selected ? 'font-bold text-slate-900' : 'font-semibold text-slate-700'}`}>
+                                      {p.nama_lengkap}
+                                    </span>
+                                  </div>
+                                  {isTeamMember && (
+                                    <span
+                                      className="text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0"
+                                      style={{
+                                        backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                                        color: 'var(--theme-color-1, #0097fe)'
+                                      }}
+                                    >
+                                      Anggota Tim
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center p-8 rounded-2xl bg-slate-50/70 border border-dashed border-slate-200 text-center text-xs text-slate-400 font-semibold">
+                        Pilih tim kerja terlebih dahulu untuk menampilkan daftar pegawai.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Individu selector */}
+                {assignmentTargetScope === 'individu' && (
+                  <div className="flex flex-col flex-1">
+                    <div className="flex items-center justify-between mb-3">
+                      <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Pilih Pegawai</p>
+                      <span
+                        className="text-[11px] font-bold px-2.5 py-0.5 rounded-full"
+                        style={{
+                          backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                          color: 'var(--theme-color-1, #0097fe)'
+                        }}
+                      >
+                        {assignmentPegawaiIds.length} dipilih
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100 rounded-2xl border border-slate-100 overflow-y-auto max-h-[380px] custom-scrollbar bg-white">
+                      {dbPegawaiList
+                        .filter(p => !selectedBidangId || Number(p.bidang_id) === selectedBidangId)
+                        .sort((a,b) => a.nama_lengkap?.localeCompare(b.nama_lengkap))
+                        .map(p => {
+                          const selected = assignmentPegawaiIds.includes(Number(p.id));
+                          return (
+                            <button
+                              key={p.id}
+                              onClick={() => {
+                                const pid = Number(p.id);
+                                setAssignmentPegawaiIds(prev =>
+                                  selected ? prev.filter(x => x !== pid) : [...prev, pid]
+                                );
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs transition-colors flex items-center gap-2.5 hover:bg-slate-50 cursor-pointer"
+                              style={selected ? {
+                                backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 5%, #ffffff)'
+                              } : undefined}
+                            >
+                              <div
+                                className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${selected ? 'border-transparent' : 'border-slate-300 bg-white'}`}
+                                style={selected ? { backgroundColor: 'var(--theme-color-1, #0097fe)' } : undefined}
+                              >
+                                {selected && <Check size={11} className="text-white" strokeWidth={3} />}
+                              </div>
+                              <span className={`truncate ${selected ? 'font-bold text-slate-900' : 'font-semibold text-slate-700'}`}>
+                                {p.nama_lengkap}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Actions Footer */}
+            <div className="px-6 py-4 bg-white border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+              <div className="text-xs font-semibold text-slate-400 hidden sm:block">
+                {assignmentTargetScope === 'bidang' && 'Target: Seluruh pegawai bidang'}
+                {assignmentTargetScope === 'peran' && 'Target: Pejabat struktural (Katim / Kabid)'}
+                {(assignmentTargetScope === 'tim' || assignmentTargetScope === 'individu') && `${assignmentPegawaiIds.length} pegawai terpilih`}
+              </div>
+              <div className="flex items-center gap-3 ml-auto">
                 <button
                   onClick={() => setAssignmentModalOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-500 font-black text-xs uppercase tracking-widest hover:bg-slate-50 transition-all cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold text-xs hover:bg-slate-50 transition-all cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   onClick={handleSaveAssignment}
                   disabled={isSavingAssignment || (assignmentTargetScope === 'tim' && !assignmentTargetId) || (assignmentTargetScope === 'individu' && assignmentPegawaiIds.length === 0)}
-                  className={`flex-1 py-2.5 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`px-6 py-2.5 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 cursor-pointer ${
                     !(isSavingAssignment || (assignmentTargetScope === 'tim' && !assignmentTargetId) || (assignmentTargetScope === 'individu' && assignmentPegawaiIds.length === 0))
-                    ? `bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95`
+                    ? `${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 shadow-sm`
                     : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   }`}
+                  style={
+                    !(isSavingAssignment || (assignmentTargetScope === 'tim' && !assignmentTargetId) || (assignmentTargetScope === 'individu' && assignmentPegawaiIds.length === 0))
+                      ? { backgroundColor: 'var(--theme-color-1, #0097fe)' }
+                      : undefined
+                  }
                 >
                   {isSavingAssignment ? <><Loader2 size={14} className="animate-spin" /> Menyimpan...</> : <><Check size={14} /> Simpan Penugasan</>}
                 </button>
