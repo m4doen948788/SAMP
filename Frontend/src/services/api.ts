@@ -277,10 +277,13 @@ export const api = {
     upsertNilai: (data: { data_makro_id: number, tahun: number, tipe: string, nilai: string }) => request('/data-makro/nilai', 'POST', data),
     getPegawai: (id: number) => request(`/data-makro/${id}/pegawai`),
     setPegawai: (id: number, profilIds: number[]) => request(`/data-makro/${id}/pegawai`, 'POST', { profil_ids: profilIds }),
+    getHistory: (id: number) => request(`/data-makro/${id}/history`),
     getOtoritas: () => request('/data-makro/otoritas/list'),
     setOtoritas: (profilIds: number[]) => request('/data-makro/otoritas/list', 'POST', { profil_ids: profilIds }),
     getUserChartSelection: () => request('/data-makro/user-selection'),
     saveUserChartSelection: (indicatorIds: number[]) => request('/data-makro/user-selection', 'POST', { indicator_ids: indicatorIds }),
+    getUserCollapsed: () => request('/data-makro/user-collapsed'),
+    saveUserCollapsed: (collapsedIds: number[]) => request('/data-makro/user-collapsed', 'POST', { collapsed_ids: collapsedIds }),
   },
   aplikasiExternal: {
     getAll: () => request('/aplikasi-external'),

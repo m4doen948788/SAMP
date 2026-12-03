@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '@/src/services/api';
 import { 
   FileSpreadsheet, 
@@ -16,16 +17,23 @@ import {
   RefreshCw,
   BarChart3,
   ChevronDown,
+  ChevronRight,
+  CornerDownRight,
   TrendingUp,
-  Tag
+  Tag,
+  History,
+  Users,
+  Check
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { BapperidaCurvesHeader, BapperidaSymbol } from '@/src/components/shared/BapperidaBrand';
+import { SearchableSelect } from '@/src/features/common/components/SearchableSelect';
 
 interface MacroIndicator {
   id: number;
   kode: string;
   nama_data: string;
+  singkatan?: string | null;
   tematik_id: number | null;
   tematik_ids?: number[];
   sumber_data: string | null;
@@ -33,6 +41,7 @@ interface MacroIndicator {
   urutan: number;
   is_active: number;
   parent_id: number | null;
+  parent_ids?: number[];
   tematik_nama?: string;
   satuan_nama?: string;
   nilai: Record<string, string>; 
@@ -50,6 +59,278 @@ interface Satuan {
   id: number;
   satuan: string;
 }
+
+interface MacroHistoryItem {
+  id: number;
+  data_makro_id: number;
+  action_type: 'nilai' | 'indikator' | 'pegawai';
+  tahun: number | null;
+  tipe: string | null;
+  nilai_lama: string | null;
+  nilai_baru: string | null;
+  keterangan: string | null;
+  actor_name: string;
+  created_at: string;
+}
+
+const AVATAR_PALETTE = [
+  'bg-blue-100 text-blue-700',
+  'bg-emerald-100 text-emerald-700',
+  'bg-amber-100 text-amber-700',
+  'bg-violet-100 text-violet-700',
+  'bg-rose-100 text-rose-700'
+];
+
+function getInitials(name: string): string {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function formatIndicatorName(row: { nama_data: string; singkatan?: string | null }): string {
+  const abbr = (row.singkatan || '').trim();
+  return abbr ? `${row.nama_data} - ${abbr}` : row.nama_data;
+}
+
+interface AddMacroFormState {
+  nama_data: string;
+  singkatan: string;
+  satuan_id: number | null;
+  sumber_data: string;
+  tematik_ids: number[];
+  parent_ids: number[];
+  pegawai_ids: number[];
+}
+
+interface AddMacroIndicatorModalProps {
+  isOpen: boolean;
+  isSubmitting: boolean;
+  satuans: Satuan[];
+  tematiks: Tematik[];
+  pegawaiList: Array<{ id: number; nama_lengkap: string }>;
+  indicators: MacroIndicator[];
+  onClose: () => void;
+  onSubmit: (form: AddMacroFormState) => void;
+}
+
+const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
+  isOpen,
+  isSubmitting,
+  satuans,
+  tematiks,
+  pegawaiList,
+  indicators,
+  onClose,
+  onSubmit
+}: AddMacroIndicatorModalProps) {
+  const [form, setForm] = useState<AddMacroFormState>({
+    nama_data: '',
+    singkatan: '',
+    satuan_id: null,
+    sumber_data: '',
+    tematik_ids: [],
+    parent_ids: [],
+    pegawai_ids: []
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      setForm({
+        nama_data: '',
+        singkatan: '',
+        satuan_id: null,
+        sumber_data: '',
+        tematik_ids: [],
+        parent_ids: [],
+        pegawai_ids: []
+      });
+    }
+  }, [isOpen]);
+
+  const parentOptions = useMemo(
+    () =>
+      indicators
+        .slice()
+        .sort((a, b) => (a.nama_data || '').localeCompare(b.nama_data || '', 'id', { sensitivity: 'base' }))
+        .map(ind => ({
+          id: ind.id,
+          label: formatIndicatorName(ind)
+        })),
+    [indicators]
+  );
+
+  if (!isOpen) return null;
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.nama_data.trim() || isSubmitting) return;
+    onSubmit(form);
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200"
+      onClick={() => !isSubmitting && onClose()}
+    >
+      <div
+        className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Modal Header */}
+        <div className="px-7 py-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-xs shrink-0"
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+            >
+              <Plus size={20} strokeWidth={2.5} />
+            </div>
+            <div>
+              <h3 className="text-lg font-black text-slate-800 tracking-tight">Tambah Data Makro Baru</h3>
+              <p className="text-xs text-slate-500 font-medium">Indikator baru akan otomatis diurutkan sesuai abjad pada tabel Data Makro</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => !isSubmitting && onClose()}
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-all cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Modal Form */}
+        <form onSubmit={handleFormSubmit} className="p-7 flex-1 overflow-y-auto custom-scrollbar space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Nama Indikator Makro <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  autoFocus
+                  placeholder="Contoh: Indeks Pembangunan Manusia"
+                  value={form.nama_data}
+                  onChange={(e) => setForm(prev => ({ ...prev, nama_data: e.target.value }))}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Singkatan</label>
+                <input
+                  type="text"
+                  placeholder="Contoh: IPM, UHH, RLS, HLS, PDRB"
+                  value={form.singkatan}
+                  onChange={(e) => setForm(prev => ({ ...prev, singkatan: e.target.value }))}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Satuan Metrik</label>
+                  <select
+                    value={form.satuan_id || ''}
+                    onChange={(e) => setForm(prev => ({ ...prev, satuan_id: e.target.value ? Number(e.target.value) : null }))}
+                    className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none cursor-pointer"
+                  >
+                    <option value="">- Pilih Satuan -</option>
+                    {satuans.map(s => (
+                      <option key={s.id} value={s.id}>{s.satuan}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Sumber Data</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: BPS / Walidata"
+                    value={form.sumber_data}
+                    onChange={(e) => setForm(prev => ({ ...prev, sumber_data: e.target.value }))}
+                    className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4 bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5">
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Jadikan Sub dari Indikator (Opsional)
+                </label>
+                <SearchableSelect
+                  value={form.parent_ids}
+                  onChange={(val: any) => setForm(prev => ({ ...prev, parent_ids: val }))}
+                  options={parentOptions}
+                  label="Pilih indikator induk (jika ini sub-indikator)..."
+                  keyField="id"
+                  displayField="label"
+                  multiple
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Tagging Prioritas / Tematik
+                </label>
+                <SearchableSelect
+                  value={form.tematik_ids}
+                  onChange={(val: any) => setForm(prev => ({ ...prev, tematik_ids: val }))}
+                  options={tematiks}
+                  label="Pilih satu atau beberapa tematik..."
+                  keyField="id"
+                  displayField="nama"
+                  multiple
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Pegawai Penanggung Jawab
+                </label>
+                <SearchableSelect
+                  value={form.pegawai_ids}
+                  onChange={(val: any) => setForm(prev => ({ ...prev, pegawai_ids: val }))}
+                  options={pegawaiList}
+                  label="Pilih satu atau beberapa pegawai penanggung jawab..."
+                  keyField="id"
+                  displayField="nama_lengkap"
+                  multiple
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="px-5 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="px-6 py-2.5 rounded-xl text-sm font-black text-white shadow-md hover:brightness-95 active:scale-95 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+            >
+              {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} strokeWidth={2.5} />}
+              <span>Simpan Data Makro</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+});
 
 interface Tematik {
   id: number;
@@ -116,10 +397,89 @@ export const DataMakro: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   
-  // Row Editing
+  // Row Editing & History Modal
   const [editingRowId, setEditingRowId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<MacroIndicator | null>(null);
   const [openTematikPopoverId, setOpenTematikPopoverId] = useState<number | null>(null); const pendingFocusRowIdRef = useRef<number | null>(null); const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({}); const nameInputRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
+  const [historyModalRow, setHistoryModalRow] = useState<MacroIndicator | null>(null);
+  const [historyItems, setHistoryItems] = useState<MacroHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Add Data Makro Modal & 3-second Row Highlight
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [isCreatingMacro, setIsCreatingMacro] = useState(false);
+  const [pegawaiList, setPegawaiList] = useState<Array<{ id: number; nama_lengkap: string }>>([]);
+  const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
+
+  // Persisted Expand/Collapse state per user (default: all expanded => collapsedIds = [])
+  const collapsedStorageKey = useMemo(
+    () => (user?.id ? `data_makro_collapsed_ids_${user.id}` : 'data_makro_collapsed_ids_guest'),
+    [user?.id]
+  );
+  const [collapsedParentIds, setCollapsedParentIds] = useState<number[]>(() => {
+    try {
+      const key = user?.id ? `data_makro_collapsed_ids_${user.id}` : 'data_makro_collapsed_ids_guest';
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed.map(Number).filter(n => !Number.isNaN(n));
+      }
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!user?.id) return;
+      try {
+        const res = await api.dataMakro.getUserCollapsed();
+        if (!cancelled && res && res.success && Array.isArray(res.data)) {
+          const ids = res.data.map(Number).filter((n: number) => !Number.isNaN(n));
+          setCollapsedParentIds(ids);
+          try {
+            localStorage.setItem(collapsedStorageKey, JSON.stringify(ids));
+          } catch {}
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, collapsedStorageKey]);
+
+  const toggleCollapseParent = useCallback(
+    (parentId: number) => {
+      setCollapsedParentIds(prev => {
+        const exists = prev.includes(parentId);
+        const next = exists ? prev.filter(id => id !== parentId) : [...prev, parentId];
+        try {
+          localStorage.setItem(collapsedStorageKey, JSON.stringify(next));
+        } catch {}
+        if (user?.id) {
+          api.dataMakro.saveUserCollapsed(next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [collapsedStorageKey, user?.id]
+  );
+
+  const handleOpenHistory = async (row: MacroIndicator) => {
+    setHistoryModalRow(row);
+    setHistoryItems([]);
+    setHistoryLoading(true);
+    try {
+      const res = await api.dataMakro.getHistory(row.id);
+      if (res && res.success && Array.isArray(res.data)) {
+        setHistoryItems(res.data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch data makro history:', err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   const fetchData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
@@ -298,25 +658,82 @@ export const DataMakro: React.FC = () => {
     });
   };
 
-  const handleAddRow = async () => {
+  const openAddModal = useCallback(() => {
     if (!isAuthorizedToAdd) return;
-    const newRow = {
-      nama_data: 'Indikator Baru...',
-      kode: '',
-      tematik_id: null,
-      sumber_data: 'BPS',
-      satuan_id: null,
-      urutan: data.length + 1,
-      is_active: 1
-    };
-
-    try {
-      const res = await api.dataMakro.create(newRow);
-      if (res.success) { setSearchTerm(''); if (res.data?.id) { pendingFocusRowIdRef.current = res.data.id; } await fetchData(true); if (res.data?.id) handleEditClick({ ...res.data, nilai: res.data.nilai || {} }); } else { alert(res.message || 'Gagal menyisipkan baris'); }
-    } catch (err) {
-      console.error('Add row failed:', err);
+    setShowAddModal(true);
+    if (pegawaiList.length === 0) {
+      api.profilPegawai.getAll()
+        .then((res: any) => {
+          if (res && res.success && Array.isArray(res.data)) {
+            setPegawaiList(res.data);
+          }
+        })
+        .catch(() => {});
     }
-  };
+  }, [isAuthorizedToAdd, pegawaiList.length]);
+
+  const handleCloseAddModal = useCallback(() => {
+    setShowAddModal(false);
+  }, []);
+
+  const handleCreateMacro = useCallback(async (submittedForm: AddMacroFormState) => {
+    if (!isAuthorizedToAdd || !submittedForm.nama_data.trim()) return;
+    setIsCreatingMacro(true);
+    try {
+      const payload = {
+        nama_data: submittedForm.nama_data.trim(),
+        singkatan: submittedForm.singkatan.trim() || null,
+        kode: '',
+        satuan_id: submittedForm.satuan_id ? Number(submittedForm.satuan_id) : null,
+        sumber_data: submittedForm.sumber_data.trim(),
+        tematik_ids: submittedForm.tematik_ids,
+        parent_ids: submittedForm.parent_ids,
+        urutan: data.length + 1,
+        is_active: 1
+      };
+      const res = await api.dataMakro.create(payload);
+      if (res.success) {
+        if (res.data?.id && submittedForm.pegawai_ids.length > 0) {
+          try {
+            await api.dataMakro.setPegawai(Number(res.data.id), submittedForm.pegawai_ids);
+          } catch {}
+        }
+        if (submittedForm.parent_ids.length > 0) {
+          setCollapsedParentIds(prev => prev.filter(id => !submittedForm.parent_ids.includes(id)));
+        }
+        setSearchTerm('');
+        setShowAddModal(false);
+        await fetchData(true);
+        if (res.data?.id) {
+          setHighlightedRowId(Number(res.data.id));
+        }
+      } else {
+        alert(res.message || 'Gagal menambahkan data makro');
+      }
+    } catch (err: any) {
+      console.error('Create data makro failed:', err);
+      alert('Terjadi kesalahan saat menyimpan: ' + (err.message || 'Silakan coba lagi'));
+    } finally {
+      setIsCreatingMacro(false);
+    }
+  }, [isAuthorizedToAdd, data.length, fetchData]);
+
+  useEffect(() => {
+    if (!highlightedRowId) return;
+    const scrollTimer = setTimeout(() => {
+      const el = rowRefs.current[highlightedRowId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    const clearTimer = setTimeout(() => {
+      setHighlightedRowId(null);
+    }, 3100);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [highlightedRowId, data]);
 
   const handleDeleteRow = async (id: number) => {
     const row = data.find(d => d.id === id);
@@ -329,17 +746,93 @@ export const DataMakro: React.FC = () => {
     }
   };
 
-  // Filter Data
+  // Filter & Sort Data (Hierarchical: Parents A-Z, Multi-parent Sub-indicators A-Z under each Parent)
   const filteredData = useMemo(() => {
-    if (!searchTerm.trim()) return data;
-    const q = searchTerm.toLowerCase();
-    return data.filter(d => 
+    type DisplayRow = MacroIndicator & {
+      _isSub?: boolean;
+      _parentId?: number;
+      _hasChildren?: boolean;
+      _childCount?: number;
+      _isExpanded?: boolean;
+    };
+
+    const byId = new Set(data.map(d => d.id));
+    const childrenByParent = new Map<number, MacroIndicator[]>();
+    const parents: MacroIndicator[] = [];
+
+    for (const item of data) {
+      const rawParents =
+        item.parent_ids && item.parent_ids.length > 0
+          ? item.parent_ids
+          : item.parent_id
+          ? [item.parent_id]
+          : [];
+      const validParents = rawParents.filter(pid => pid !== item.id && byId.has(pid));
+
+      if (validParents.length > 0) {
+        for (const pid of validParents) {
+          const list = childrenByParent.get(pid) || [];
+          list.push(item);
+          childrenByParent.set(pid, list);
+        }
+      } else {
+        parents.push(item);
+      }
+    }
+
+    const sortAlpha = (a: MacroIndicator, b: MacroIndicator) =>
+      (a.nama_data || '').localeCompare(b.nama_data || '', 'id', { sensitivity: 'base' });
+
+    parents.sort(sortAlpha);
+    const collapsedSet = new Set(collapsedParentIds);
+    const q = searchTerm.trim().toLowerCase();
+
+    const matchesQuery = (d: MacroIndicator) =>
+      formatIndicatorName(d).toLowerCase().includes(q) ||
       d.nama_data.toLowerCase().includes(q) ||
+      (d.singkatan && d.singkatan.toLowerCase().includes(q)) ||
       (d.kode && d.kode.toLowerCase().includes(q)) ||
       (d.tematik_nama && d.tematik_nama.toLowerCase().includes(q)) ||
-      (d.sumber_data && d.sumber_data.toLowerCase().includes(q))
-    );
-  }, [data, searchTerm]);
+      (d.sumber_data && d.sumber_data.toLowerCase().includes(q));
+
+    const result: DisplayRow[] = [];
+    for (const parent of parents) {
+      const children = (childrenByParent.get(parent.id) || []).slice().sort(sortAlpha);
+      const hasChildren = children.length > 0;
+
+      if (!q) {
+        const isExpanded = !collapsedSet.has(parent.id);
+        result.push({
+          ...parent,
+          _hasChildren: hasChildren,
+          _childCount: children.length,
+          _isExpanded: isExpanded
+        });
+        if (hasChildren && isExpanded) {
+          for (const child of children) {
+            result.push({ ...child, _isSub: true, _parentId: parent.id });
+          }
+        }
+      } else {
+        const parentMatches = matchesQuery(parent);
+        const matchingChildren = children.filter(matchesQuery);
+        if (parentMatches || matchingChildren.length > 0) {
+          result.push({
+            ...parent,
+            _hasChildren: hasChildren,
+            _childCount: children.length,
+            _isExpanded: true
+          });
+          const childrenToShow = parentMatches ? children : matchingChildren;
+          for (const child of childrenToShow) {
+            result.push({ ...child, _isSub: true, _parentId: parent.id });
+          }
+        }
+      }
+    }
+
+    return result;
+  }, [data, searchTerm, collapsedParentIds]);
 
   // Export Spreadsheet CSV
   const handleExportCSV = () => {
@@ -506,17 +999,17 @@ export const DataMakro: React.FC = () => {
               </button>
             </div>
 
-            {/* Insert Row Button */}
+            {/* Tambah Data Makro Button */}
             {isAuthorizedToAdd && (
               <button
                 type="button"
-                onClick={handleAddRow}
-                className="px-3 py-1 rounded-md bg-white hover:bg-slate-50 font-black text-[11px] flex items-center gap-1.5 shadow-2xs transition-colors"
+                onClick={openAddModal}
+                className="px-3 py-1 rounded-md bg-white hover:bg-slate-50 font-black text-[11px] flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
                 style={{ color: 'var(--theme-color-1, #0097fe)' }}
-                title="Sisipkan baris data makro baru"
+                title="Tambah data makro baru"
               >
                 <Plus size={13} strokeWidth={2.5} />
-                <span>Sisipkan Baris</span>
+                <span>Tambah Data Makro</span>
               </button>
             )}
 
@@ -553,14 +1046,14 @@ export const DataMakro: React.FC = () => {
             {/* COMPACT & BALANCED COLUMN WIDTH SPECIFICATIONS (SHRINKS TO FIT SCREEN) */}
             <colgroup>
               <col style={{ width: '32px' }} />   {/* Col 0: # */}
-              <col style={{ width: '220px' }} />  {/* Col 1: Indikator Kinerja Makro */}
+              <col style={{ width: '265px' }} />  {/* Col 1: Indikator Kinerja Makro */}
               <col style={{ width: '58px' }} />   {/* Col 2: Satuan */}
               <col style={{ width: '80px' }} />   {/* Col 3: Sumber Data */}
-              <col style={{ width: '95px' }} />   {/* Col 4: Tagging Tematik */}
+              <col style={{ width: '56px' }} />   {/* Col 4: Tagging Tematik */}
               {years.map(y => (
                 <col key={y} style={{ width: '76px' }} />
               ))}
-              <col style={{ width: '54px' }} />   {/* Col Last: Aksi */}
+              <col style={{ width: '72px' }} />   {/* Col Last: Aksi */}
             </colgroup>
 
             <thead>
@@ -584,34 +1077,29 @@ export const DataMakro: React.FC = () => {
                   <span className="font-mono font-bold text-slate-600">#</span>
                 </th>
 
-                {/* 2. Indikator Header: sticky left-[32px], 220px, with vertical divider shadow */}
+                {/* 2. Indikator Header: sticky left-[32px], 265px, with vertical divider shadow */}
                 <th 
-                  className="border-r-2 border-slate-300 py-2 px-2.5 text-left sticky top-0 shadow-[3px_0_5px_-2px_rgba(0,0,0,0.18)] select-none"
+                  className="border-r-2 border-slate-300 py-2.5 px-2.5 text-left sticky top-0 shadow-[3px_0_5px_-2px_rgba(0,0,0,0.18)] select-none"
                   style={{ 
                     position: 'sticky',
                     top: 0,
                     left: '32px', 
-                    width: '220px', 
-                    minWidth: '220px', 
-                    maxWidth: '220px',
+                    width: '265px', 
+                    minWidth: '265px', 
+                    maxWidth: '265px',
                     zIndex: 50,
                     backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 8%, #ffffff)',
                     borderBottom: '2.5px solid var(--theme-color-1, #0097fe)'
                   }}
                 >
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 leading-tight">
-                      Indikator Kinerja Makro
-                    </span>
-                    <span className="text-[8px] font-semibold text-slate-500 uppercase tracking-tight">
-                      Tolok Ukur RPJMD
-                    </span>
-                  </div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 leading-tight">
+                    Indikator Kinerja Makro
+                  </span>
                 </th>
 
                 {/* 4. Satuan */}
                 <th 
-                  className="border-r border-slate-300 py-2 px-1 text-center sticky top-0 select-none"
+                  className="border-r border-slate-300 py-2.5 px-1 text-center sticky top-0 select-none"
                   style={{ 
                     position: 'sticky',
                     top: 0,
@@ -623,15 +1111,12 @@ export const DataMakro: React.FC = () => {
                     borderBottom: '2.5px solid var(--theme-color-4, #0069a3)'
                   }}
                 >
-                  <div className="flex flex-col items-center">
-                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-700">Satuan</span>
-                    <span className="text-[7.5px] font-semibold text-slate-400 uppercase tracking-tight">Metrik</span>
-                  </div>
+                  <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-700">Satuan</span>
                 </th>
 
                 {/* 5. Sumber Data */}
                 <th 
-                  className="border-r border-slate-300 py-2 px-1 text-left sticky top-0 select-none"
+                  className="border-r border-slate-300 py-2.5 px-1.5 text-left sticky top-0 select-none"
                   style={{ 
                     position: 'sticky',
                     top: 0,
@@ -643,30 +1128,24 @@ export const DataMakro: React.FC = () => {
                     borderBottom: '2.5px solid var(--theme-color-4, #0069a3)'
                   }}
                 >
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-700">Sumber Data</span>
-                    <span className="text-[7.5px] font-semibold text-slate-400 uppercase tracking-tight">BPS/Walidata</span>
-                  </div>
+                  <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-700">Sumber Data</span>
                 </th>
 
                 {/* 6. Tagging Tematik */}
                 <th 
-                  className="border-r border-slate-300 py-2 px-1 text-left sticky top-0 select-none"
+                  className="border-r border-slate-300 py-2.5 px-1 text-center sticky top-0 select-none"
                   style={{ 
                     position: 'sticky',
                     top: 0,
                     zIndex: 40,
-                    width: '95px',
-                    minWidth: '95px',
-                    maxWidth: '95px',
+                    width: '56px',
+                    minWidth: '56px',
+                    maxWidth: '56px',
                     backgroundColor: 'color-mix(in srgb, var(--theme-color-2, #009a19) 7%, #ffffff)',
                     borderBottom: '2.5px solid var(--theme-color-2, #009a19)'
                   }}
                 >
-                  <div className="flex flex-col items-center justify-center text-center">
-                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-700">Tagging</span>
-                    <span className="text-[7.5px] font-semibold text-emerald-700 uppercase tracking-tight">Prioritas</span>
-                  </div>
+                  <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-700">Tagging</span>
                 </th>
 
                 {/* 7. Dynamic Year Columns (Blend of Theme Accent by Mode) */}
@@ -679,7 +1158,7 @@ export const DataMakro: React.FC = () => {
                   return (
                     <th 
                       key={year} 
-                      className="border-r border-slate-300 py-2 px-1 text-right sticky top-0 select-none"
+                      className="border-r border-slate-300 py-2.5 px-1.5 text-right sticky top-0 select-none"
                       style={{ 
                         position: 'sticky',
                         top: 0,
@@ -695,26 +1174,9 @@ export const DataMakro: React.FC = () => {
                         borderBottom: `2.5px solid ${activeColor}`
                       }}
                     >
-                      <div className="flex flex-col items-end gap-0.5">
-                        <div className="flex items-center gap-1">
-                          <span className={`text-[10.5px] font-black tabular-nums ${isThisYear ? 'text-blue-900' : 'text-slate-800'}`}>
-                            {year}
-                          </span>
-                        </div>
-                        <span 
-                          className="text-[7px] font-extrabold uppercase tracking-wider px-0.5 py-0.2 rounded-xs"
-                          style={{
-                            color: isThisYear ? 'var(--theme-color-1, #0097fe)' : baseThemeColor,
-                            backgroundColor: isThisYear 
-                              ? 'color-mix(in srgb, var(--theme-color-1, #0097fe) 15%, #ffffff)'
-                              : isRealisasi
-                                ? 'color-mix(in srgb, var(--theme-color-2, #009a19) 14%, #ffffff)'
-                                : 'color-mix(in srgb, var(--theme-color-3, #fe9600) 16%, #ffffff)'
-                          }}
-                        >
-                          {viewMode}
-                        </span>
-                      </div>
+                      <span className={`text-[11px] font-black tabular-nums ${isThisYear ? 'text-blue-900' : 'text-slate-800'}`}>
+                        {year}
+                      </span>
                     </th>
                   );
                 })}
@@ -726,9 +1188,9 @@ export const DataMakro: React.FC = () => {
                     position: 'sticky',
                     top: 0,
                     zIndex: 40,
-                    width: '54px',
-                    minWidth: '54px',
-                    maxWidth: '54px',
+                    width: '72px',
+                    minWidth: '72px',
+                    maxWidth: '72px',
                     backgroundColor: 'color-mix(in srgb, var(--theme-color-4, #0069a3) 8%, #ffffff)',
                     borderBottom: '2.5px solid var(--theme-color-4, #0069a3)'
                   }}
@@ -761,29 +1223,31 @@ export const DataMakro: React.FC = () => {
                   const isEditing = editingRowId === row.id;
                   const rowData = isEditing && editDraft ? editDraft : row;
 
+                  const isHighlighted = highlightedRowId === row.id;
+
                   return (
-                    <tr key={row.id} ref={(el) => { rowRefs.current[row.id] = el; }} 
+                    <tr key={row._isSub ? `${row._parentId}-sub-${row.id}` : row.id} ref={(el) => { rowRefs.current[row.id] = el; }} 
                       className={`group/row ${
-                        isEditing ? 'bg-amber-50' : 'bg-white'
+                        isEditing ? 'bg-amber-50' : isHighlighted ? 'makro-row-highlight' : 'bg-white'
                       }`}
                     >
                       {/* 1. EXCEL ROW NUMBER: sticky left-0, 32px - 100% OPAQUE BACKGROUND */}
                       <td 
                         className={`border-b border-r border-slate-300 text-slate-500 text-[10px] font-bold text-center py-2 sticky select-none ${
-                          isEditing ? 'bg-[#fef3c7]' : 'bg-[#f1f5f9] group-hover/row:bg-[#e2e8f0]'
+                          isEditing ? 'bg-[#fef3c7]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#e2e8f0]' : 'bg-[#f1f5f9] group-hover/row:bg-[#e2e8f0]'
                         }`}
                         style={{ left: '0px', width: '32px', minWidth: '32px', maxWidth: '32px', zIndex: 30 }}
                       >
-                        {rowIdx + 1}
+                        {row._isSub ? '•' : filteredData.slice(0, rowIdx + 1).filter(r => !r._isSub).length}
                       </td>
 
-                      {/* 2. FROZEN INDIKATOR NAME: sticky left-[32px], 220px - 100% OPAQUE, SHADOW SEPARATION */}
+                      {/* 2. FROZEN INDIKATOR NAME: sticky left-[32px], 265px - 100% OPAQUE, SHADOW SEPARATION */}
                       <td 
-                        className={`border-b border-r-2 border-slate-300 px-2.5 py-1 font-sans font-bold text-slate-800 sticky shadow-[3px_0_5px_-2px_rgba(0,0,0,0.18)] ${
-                          isEditing ? 'bg-[#fef3c7]' : 'bg-[#ffffff] group-hover/row:bg-[#f8fafc]'
+                        className={`border-b border-r-2 border-slate-300 px-2.5 py-1 font-sans text-slate-800 sticky shadow-[3px_0_5px_-2px_rgba(0,0,0,0.18)] ${
+                          isEditing ? 'bg-[#fef3c7]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#f1f5f9]' : 'bg-[#ffffff] group-hover/row:bg-[#f8fafc]'
                         }`}
-                        style={{ left: '32px', width: '220px', minWidth: '220px', maxWidth: '220px', zIndex: 30 }}
-                        title={`Indikator: ${row.nama_data}\nPenanggung Jawab: ${
+                        style={{ left: '32px', width: '265px', minWidth: '265px', maxWidth: '265px', zIndex: 30 }}
+                        title={`Indikator: ${formatIndicatorName(row)}\nPenanggung Jawab: ${
                           row.assigned_pegawai_names && row.assigned_pegawai_names.length > 0
                             ? row.assigned_pegawai_names.join(', ')
                             : 'Belum ada pegawai ditugaskan'
@@ -796,18 +1260,62 @@ export const DataMakro: React.FC = () => {
                             className="w-full p-1 bg-white border border-blue-400 rounded text-xs font-bold outline-none resize-none"
                           />
                         ) : (
-                          <div className="flex items-center gap-1.5 overflow-hidden">
-                            {!userCanEditValues && <Lock size={11} className="text-slate-300 shrink-0" />}
-                            <span className="truncate block" style={{ maxWidth: '195px' }}>
-                              {row.nama_data}
-                            </span>
+                          <div className={`flex items-start justify-between gap-1.5 py-0.5 ${row._isSub ? 'pl-5' : ''}`}>
+                            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                              {!row._isSub && (
+                                <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                                  {row._hasChildren ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleCollapseParent(row.id);
+                                      }}
+                                      className="w-4 h-4 flex items-center justify-center rounded hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 cursor-pointer transition-colors"
+                                      title={row._isExpanded ? `Tutup sub-indikator (${row._childCount})` : `Buka sub-indikator (${row._childCount})`}
+                                    >
+                                      {row._isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                    </button>
+                                  ) : null}
+                                </span>
+                              )}
+                              {row._isSub && (
+                                <CornerDownRight size={11} className="mt-1 text-slate-400 shrink-0" />
+                              )}
+                              {!userCanEditValues && <Lock size={11} className="mt-1 text-slate-300 shrink-0" />}
+                              <span className={`break-words leading-snug text-slate-800 ${row._isSub ? 'font-normal text-[12px]' : 'font-medium text-[13px]'}`}>
+                                {formatIndicatorName(row)}
+                              </span>
+                            </div>
+                            {row.assigned_pegawai_names && row.assigned_pegawai_names.length > 0 && (
+                              <div
+                                className="flex items-center shrink-0 ml-auto mt-0.5"
+                                title={`Penanggung Jawab: ${row.assigned_pegawai_names.join(', ')}`}
+                              >
+                                <div className="flex items-center -space-x-3.5">
+                                  {row.assigned_pegawai_names.slice(0, 2).map((name, idx) => (
+                                    <span
+                                      key={`${row.id}-pic-${idx}`}
+                                      className={`w-[18px] h-[18px] rounded-full ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black tracking-tighter shadow-2xs ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
+                                    >
+                                      {getInitials(name)}
+                                    </span>
+                                  ))}
+                                </div>
+                                {row.assigned_pegawai_names.length > 2 && (
+                                  <span className="-ml-1 z-10 w-[18px] h-[18px] rounded-full bg-slate-100 text-slate-600 ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black shadow-2xs">
+                                    +{row.assigned_pegawai_names.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
 
                       {/* 4. SATUAN */}
                       <td 
-                        className="border-b border-r border-slate-300 px-1 py-1 text-center font-sans text-[10.5px] bg-white group-hover/row:bg-[#f8fafc]"
+                        className="border-b border-r border-slate-300 px-1 py-1 text-center font-sans text-[11px] bg-white group-hover/row:bg-[#f8fafc]"
                         style={{ width: '58px', minWidth: '58px', maxWidth: '58px' }}
                       >
                         {isEditing && userCanEditDefinitions ? (
@@ -820,13 +1328,13 @@ export const DataMakro: React.FC = () => {
                             {satuans.map(s => <option key={s.id} value={s.id}>{s.satuan}</option>)}
                           </select>
                         ) : (
-                          <span className="text-slate-600 font-semibold truncate block">{row.satuan_nama || '-'}</span>
+                          <span className="text-slate-600 font-normal truncate block">{row.satuan_nama || '-'}</span>
                         )}
                       </td>
 
                       {/* 5. SUMBER DATA */}
                       <td 
-                        className="border-b border-r border-slate-300 px-1 py-1 font-sans text-[10.5px] bg-white group-hover/row:bg-[#f8fafc] truncate"
+                        className="border-b border-r border-slate-300 px-1 py-1 font-sans text-[10px] bg-white group-hover/row:bg-[#f8fafc] truncate"
                         style={{ width: '80px', minWidth: '80px', maxWidth: '80px' }}
                       >
                         {isEditing && userCanEditDefinitions ? (
@@ -845,7 +1353,7 @@ export const DataMakro: React.FC = () => {
                       {/* 6. TAGGING TEMATIK (MULTI-SELECT) */}
                       <td 
                         className="border-b border-r border-slate-300 px-1 py-1 font-sans text-[10.5px] bg-white group-hover/row:bg-[#f8fafc] relative"
-                        style={{ width: '95px', minWidth: '95px', maxWidth: '95px' }}
+                        style={{ width: '56px', minWidth: '56px', maxWidth: '56px' }}
                       >
                         {isEditing && userCanEditDefinitions ? (
                           <div className="relative">
@@ -985,7 +1493,7 @@ export const DataMakro: React.FC = () => {
                                 title={cellTooltip}
                               />
                             ) : (
-                              <span className={`block px-0.5 py-0.5 break-words leading-tight text-[11px] ${val ? 'font-bold text-slate-800' : 'text-slate-300'}`}>
+                              <span className={`block px-0.5 py-0.5 break-words leading-tight text-[12.5px] ${val ? 'font-medium text-slate-700' : 'text-slate-300'}`}>
                                 {val || '-'}
                               </span>
                             )}
@@ -996,7 +1504,7 @@ export const DataMakro: React.FC = () => {
                       {/* 8. AKSI CELL - NATURAL (NOT FROZEN) */}
                       <td 
                         className="border-b border-r border-slate-300 px-0.5 py-1 text-center bg-white group-hover/row:bg-[#f8fafc]"
-                        style={{ width: '54px', minWidth: '54px', maxWidth: '54px' }}
+                        style={{ width: '72px', minWidth: '72px', maxWidth: '72px' }}
                       >
                         <div className="flex items-center justify-center gap-0.5">
                           {isEditing ? (
@@ -1026,7 +1534,7 @@ export const DataMakro: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleEditClick(row)}
-                                  className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-all"
+                                  className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-all cursor-pointer"
                                   title="Edit Baris Spreadsheet"
                                 >
                                   <Edit2 size={12} />
@@ -1035,11 +1543,20 @@ export const DataMakro: React.FC = () => {
                                 <Lock size={11} className="text-slate-300" />
                               )}
 
+                              <button
+                                type="button"
+                                onClick={() => handleOpenHistory(row)}
+                                className="p-1 rounded text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-all cursor-pointer"
+                                title="Riwayat Perubahan & Penanggung Jawab"
+                              >
+                                <History size={12} />
+                              </button>
+
                               {userCanEditDefinitions && (
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteRow(row.id)}
-                                  className="p-1 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-all"
+                                  className="p-1 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
                                   title="Hapus Baris"
                                 >
                                   <Trash2 size={12} />
@@ -1079,6 +1596,213 @@ export const DataMakro: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Modal Tambah Data Makro (Isolated state for instant typing) */}
+      <AddMacroIndicatorModal
+        isOpen={showAddModal}
+        isSubmitting={isCreatingMacro}
+        satuans={satuans}
+        tematiks={tematiks}
+        pegawaiList={pegawaiList}
+        indicators={data}
+        onClose={handleCloseAddModal}
+        onSubmit={handleCreateMacro}
+      />
+
+      {/* CSS Animation for 3-second glowing row highlight */}
+      <style>{`
+        @keyframes makroRowGlowFade {
+          0% {
+            background-color: #e0f2fe;
+            box-shadow: inset 0 2px 0 0 var(--theme-color-1, #0097fe), inset 0 -2px 0 0 var(--theme-color-1, #0097fe), 0 0 14px rgba(0, 151, 254, 0.45);
+          }
+          25% {
+            background-color: #e0f2fe;
+            box-shadow: inset 0 2px 0 0 var(--theme-color-1, #0097fe), inset 0 -2px 0 0 var(--theme-color-1, #0097fe), 0 0 12px rgba(0, 151, 254, 0.35);
+          }
+          100% {
+            background-color: #ffffff;
+            box-shadow: inset 0 0 0 0 transparent, inset 0 0 0 0 transparent, 0 0 0 transparent;
+          }
+        }
+        @keyframes makroRowGlowEdgeLeft {
+          0%, 25% {
+            box-shadow: inset 2px 2px 0 0 var(--theme-color-1, #0097fe), inset 0 -2px 0 0 var(--theme-color-1, #0097fe), 0 0 14px rgba(0, 151, 254, 0.45);
+          }
+          100% {
+            box-shadow: none;
+          }
+        }
+        @keyframes makroRowGlowEdgeRight {
+          0%, 25% {
+            box-shadow: inset -2px 2px 0 0 var(--theme-color-1, #0097fe), inset 0 -2px 0 0 var(--theme-color-1, #0097fe), 0 0 14px rgba(0, 151, 254, 0.45);
+          }
+          100% {
+            box-shadow: none;
+          }
+        }
+        tr.makro-row-highlight td {
+          animation: makroRowGlowFade 3s ease-out forwards;
+        }
+        tr.makro-row-highlight td:first-child {
+          animation: makroRowGlowFade 3s ease-out forwards, makroRowGlowEdgeLeft 3s ease-out forwards;
+        }
+        tr.makro-row-highlight td:last-child {
+          animation: makroRowGlowFade 3s ease-out forwards, makroRowGlowEdgeRight 3s ease-out forwards;
+        }
+      `}</style>
+
+      {/* Modal Riwayat Perubahan & Penanggung Jawab */}
+      {historyModalRow && createPortal(
+        <div
+          className="fixed inset-0 z-[9999] bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setHistoryModalRow(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white shadow-xs"
+                  style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+                >
+                  <History size={17} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-slate-800 leading-snug">
+                    Riwayat Perubahan & Penanggung Jawab
+                  </h3>
+                  <p className="text-xs font-semibold text-slate-500 truncate mt-0.5" title={formatIndicatorName(historyModalRow)}>
+                    {formatIndicatorName(historyModalRow)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryModalRow(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer shrink-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {/* Penanggung Jawab Section */}
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-500 mb-2">
+                  <Users size={13} style={{ color: 'var(--theme-color-1, #0097fe)' }} />
+                  <span>Penanggung Jawab Update Data</span>
+                </div>
+                {historyModalRow.assigned_pegawai_names && historyModalRow.assigned_pegawai_names.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {historyModalRow.assigned_pegawai_names.map((name, idx) => (
+                      <div
+                        key={`modal-pic-${idx}`}
+                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-bold text-slate-700"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-black ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
+                        >
+                          {getInitials(name)}
+                        </span>
+                        <span>{name}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400 italic bg-slate-50 rounded-xl px-3 py-2.5 border border-slate-100">
+                    Belum ada pegawai ditugaskan khusus (hanya dapat diubah oleh Admin / Sekretariat / Kepala Badan).
+                  </div>
+                )}
+              </div>
+
+              {/* Riwayat Perubahan Timeline */}
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    <History size={13} style={{ color: 'var(--theme-color-1, #0097fe)' }} />
+                    <span>Log Riwayat Perubahan</span>
+                  </div>
+                  {!historyLoading && historyItems.length > 0 && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                      {historyItems.length} catatan
+                    </span>
+                  )}
+                </div>
+
+                {historyLoading ? (
+                  <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400">
+                    <Loader2 size={20} className="animate-spin" style={{ color: 'var(--theme-color-1, #0097fe)' }} />
+                    <span className="text-xs font-semibold">Memuat riwayat perubahan...</span>
+                  </div>
+                ) : historyItems.length === 0 ? (
+                  <div className="py-8 px-4 text-center bg-slate-50 rounded-2xl border border-slate-100">
+                    <p className="text-xs font-bold text-slate-600">Belum ada riwayat perubahan tercatat</p>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Setiap perubahan nilai, info indikator, atau penanggung jawab setelah ini akan otomatis tercatat di sini.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {historyItems.map((item) => {
+                      let formattedTime = item.created_at;
+                      try {
+                        formattedTime = new Date(item.created_at).toLocaleString('id-ID', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        });
+                      } catch {}
+
+                      return (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl border border-slate-100 bg-slate-50/60 hover:bg-slate-50 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-slate-800">
+                              {item.actor_name || 'Petugas'}
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">
+                              {formattedTime}
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-slate-600 font-medium mt-0.5">
+                            {item.keterangan || 'Memperbarui data'}
+                          </p>
+                          {item.action_type === 'nilai' && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-100 line-through">
+                                {item.nilai_lama || '(kosong)'}
+                              </span>
+                              <span className="text-slate-400">→</span>
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                {item.nilai_baru || '(kosong)'}
+                              </span>
+                            </div>
+                          )}
+                          {item.action_type === 'pegawai' && item.nilai_baru && (
+                            <div className="mt-1.5 text-[11px] text-slate-600 bg-white px-2.5 py-1 rounded-lg border border-slate-200/70">
+                              Ditugaskan: <span className="font-bold text-slate-800">{item.nilai_baru}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

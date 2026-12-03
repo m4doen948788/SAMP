@@ -301,7 +301,7 @@ export const SearchableSelect = React.memo(({
             <div
                 ref={triggerRef}
                 tabIndex={0}
-                className={`input-modern w-full flex justify-between items-center cursor-pointer bg-white h-[38px] focus:outline-none focus:ring-2 focus:ring-ppm-blue/20 transition-all ${customClassName} ${disabled ? 'opacity-50 bg-slate-50 border-slate-200' : ''}`}
+                className={`input-modern w-full flex justify-between items-center cursor-pointer bg-white min-h-[38px] h-auto focus:outline-none focus:ring-2 focus:ring-ppm-blue/20 transition-all ${customClassName} ${disabled ? 'opacity-50 bg-slate-50 border-slate-200' : ''}`}
                 onClick={() => !disabled && setIsOpen(!isOpen)}
             >
                 <div className={`flex-1 min-w-0 flex gap-1 items-center pr-2 ${(isOpen || alwaysShowAll) ? 'flex-wrap' : 'overflow-hidden'}`}>

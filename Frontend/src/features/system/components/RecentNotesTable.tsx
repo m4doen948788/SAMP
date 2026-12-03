@@ -520,27 +520,27 @@ const RecentNotesTable = () => {
                 ) : (
                     <>
                         {/* Desktop View (Table) */}
-                        <div className="hidden sm:block rounded-xl border border-slate-100/90 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.03)] overflow-hidden bg-white w-full">
-                            <table className="w-full text-xs">
+                        <div className="hidden sm:block rounded-xl border border-slate-100/90 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.03)] overflow-x-auto bg-white w-full">
+                            <table className="w-full table-fixed text-xs">
                                 <thead>
                                     <tr className="bg-slate-50/80 border-b border-slate-100 h-[34px]">
-                                        <th className="py-2 px-3 text-left w-24 border-r border-slate-100/60 font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
+                                        <th className="py-2 px-2 xl:px-3 text-left w-[60px] xl:w-[92px] border-r border-slate-100/60 font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
                                             <div className="flex items-center gap-1.5">
                                                 <Calendar size={12} style={{ color: 'var(--theme-color-1, #0097fe)' }} />
-                                                <span>Tanggal</span>
+                                                <span className="truncate">Tgl</span>
                                             </div>
                                         </th>
-                                        <th className="py-2 px-3 text-left border-r border-slate-100/60 font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
+                                        <th className="py-2 px-2.5 xl:px-3 text-left border-r border-slate-100/60 font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
                                             <div className="flex items-center gap-1.5">
                                                 <span>Nama Kegiatan</span>
                                             </div>
                                         </th>
-                                        <th className="py-2 px-3 text-center border-r border-slate-100/60 w-24 font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
+                                        <th className="py-2 px-2 xl:px-3 text-center border-r 2xl:border-r border-slate-100/60 w-[74px] xl:w-[88px] font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
                                             <div className="flex items-center justify-center gap-1.5">
                                                 <span>Notula</span>
                                             </div>
                                         </th>
-                                        <th className="py-2 px-3 text-left font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
+                                        <th className="hidden 2xl:table-cell py-2 px-3 text-left w-[124px] font-extrabold text-slate-500 uppercase text-[10px] tracking-wider">
                                             <div className="flex items-center gap-1.5">
                                                 <span>Instansi</span>
                                             </div>
@@ -557,10 +557,10 @@ const RecentNotesTable = () => {
                                         return (
                                             <tr 
                                                 key={kegiatan.id} 
-                                                className="hover:bg-slate-50/80 transition-colors group/row h-[40px] relative"
+                                                className="hover:bg-slate-50/80 transition-colors group/row h-[42px] relative"
                                             >
                                                 {/* Date Badge */}
-                                                <td className="py-1.5 px-3 border-r border-slate-100/60 whitespace-nowrap">
+                                                <td className="py-1.5 px-2 xl:px-3 border-r border-slate-100/60 whitespace-nowrap">
                                                     <div className="flex items-center gap-2">
                                                         <div 
                                                             className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border flex flex-col items-center justify-center shrink-0 transition-transform duration-200 group-hover/row:scale-105"
@@ -585,24 +585,37 @@ const RecentNotesTable = () => {
                                                     </div>
                                                 </td>
 
-                                                {/* Nama Kegiatan */}
+                                                {/* Nama Kegiatan (+ Instansi badge di layar < 2xl) */}
                                                 <td 
                                                     onClick={() => handleOpenDetail(kegiatan)}
-                                                    className={`py-1.5 px-3 border-r border-slate-100/60 font-bold text-slate-700 leading-snug cursor-pointer transition-all ${fetchingDetailId === kegiatan.id ? 'cursor-wait bg-blue-50/20' : ''}`}
+                                                    className={`py-1.5 px-2.5 xl:px-3 border-r border-slate-100/60 font-bold text-slate-700 leading-snug cursor-pointer transition-all min-w-0 ${fetchingDetailId === kegiatan.id ? 'cursor-wait bg-blue-50/20' : ''}`}
                                                     title={kegiatan.nama_kegiatan}
                                                 >
-                                                    <div className="flex items-center gap-2 min-w-0">
+                                                    <div className="flex items-center gap-1.5 min-w-0">
                                                         {fetchingDetailId === kegiatan.id && (
                                                             <Loader2 size={12} className="animate-spin shrink-0" style={{ color: 'var(--theme-color-1, #0097fe)' }} />
                                                         )}
-                                                        <span className="truncate block max-w-[130px] sm:max-w-[190px] md:max-w-[240px] lg:max-w-[170px] xl:max-w-[240px] 2xl:max-w-[340px] group-hover/row:underline">
+                                                        <span className="truncate block w-full group-hover/row:underline">
                                                             {kegiatan.nama_kegiatan}
+                                                        </span>
+                                                    </div>
+                                                    <div className="2xl:hidden mt-0.5 flex items-center">
+                                                        <span
+                                                            className="px-1.5 py-0.2 rounded text-[9.5px] font-semibold truncate max-w-full border"
+                                                            style={{
+                                                                backgroundColor: instansi.isFallback ? '#f8fafc' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)',
+                                                                color: instansi.isFallback ? '#64748b' : 'var(--theme-color-1, #0097fe)',
+                                                                borderColor: instansi.isFallback ? '#e2e8f0' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 22%, #e2e8f0)'
+                                                            }}
+                                                            title={instansi.tooltip}
+                                                        >
+                                                            {instansi.display}
                                                         </span>
                                                     </div>
                                                 </td>
 
                                                 {/* Notula Rapat */}
-                                                <td className="py-1.5 px-3 border-r border-slate-100/60 text-center">
+                                                <td className="py-1.5 px-2 xl:px-3 border-r 2xl:border-r border-slate-100/60 text-center">
                                                     {docs.length === 0 ? (
                                                         <span className="text-slate-300 text-[11px]">-</span>
                                                     ) : (
@@ -622,8 +635,8 @@ const RecentNotesTable = () => {
                                                     )}
                                                 </td>
 
-                                                {/* Instansi */}
-                                                <td className="py-1.5 px-3">
+                                                {/* Instansi (Kolom terpisah khusus layar >= 2xl) */}
+                                                <td className="hidden 2xl:table-cell py-1.5 px-3">
                                                     <span 
                                                         className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-help truncate block max-w-[110px] text-center border"
                                                         style={{

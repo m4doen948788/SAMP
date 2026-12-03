@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '@/src/services/api';
 import { 
     Settings2, 
@@ -18,12 +19,16 @@ interface MacroIndicator {
     id: number;
     kode: string;
     nama_data: string;
+    singkatan?: string | null;
     tematik_id: number | null;
     tematik_ids?: number[];
     sumber_data: string | null;
     satuan_id: number | null;
     tematik_nama?: string;
     satuan_nama?: string;
+    parent_id?: number | null;
+    parent_ids?: number[];
+    sub_ids?: number[];
     assigned_pegawai_ids?: number[];
 }
 
@@ -79,10 +84,13 @@ const SettingDataMakro = () => {
     const [editingIndicator, setEditingIndicator] = useState<MacroIndicator | null>(null);
     const [editForm, setEditForm] = useState({
         nama_data: '',
+        singkatan: '',
         satuan_id: null as number | null,
         sumber_data: '',
         tematik_ids: [] as number[],
-        pegawai_ids: [] as number[]
+        pegawai_ids: [] as number[],
+        sub_ids: [] as number[],
+        parent_ids: [] as number[]
     });
     const [isSavingIndicator, setIsSavingIndicator] = useState(false);
 
@@ -136,12 +144,26 @@ const SettingDataMakro = () => {
     const openEditModal = (item: MacroIndicator) => {
         setEditingIndicator(item);
         const currentPegawai = assignments[item.id] !== undefined ? assignments[item.id] : (item.assigned_pegawai_ids || []);
+        let initialNama = item.nama_data || '';
+        let initialSingkatan = item.singkatan || '';
+        if (!initialSingkatan) {
+            const dashMatch = initialNama.match(/^(.*?)\s+[-–—]\s+([A-Za-z0-9./-]{2,25})\s*$/);
+            const parenMatch = !dashMatch ? initialNama.match(/^(.*?)\s*\(([^()]{2,25})\)\s*$/) : null;
+            const m = dashMatch || parenMatch;
+            if (m && /[A-Z]{2,}/.test(m[2].trim())) {
+                initialNama = m[1].trim();
+                initialSingkatan = m[2].trim();
+            }
+        }
         setEditForm({
-            nama_data: item.nama_data,
+            nama_data: initialNama,
+            singkatan: initialSingkatan,
             satuan_id: item.satuan_id,
             sumber_data: item.sumber_data || '',
             tematik_ids: item.tematik_ids || (item.tematik_id ? [item.tematik_id] : []),
-            pegawai_ids: currentPegawai
+            pegawai_ids: currentPegawai,
+            sub_ids: item.sub_ids || [],
+            parent_ids: item.parent_ids || (item.parent_id ? [item.parent_id] : [])
         });
     };
 
@@ -154,9 +176,12 @@ const SettingDataMakro = () => {
             const [updateRes, pegawaiRes] = await Promise.all([
                 api.dataMakro.update(editingIndicator.id, {
                     nama_data: editForm.nama_data,
+                    singkatan: editForm.singkatan.trim() || null,
                     satuan_id: editForm.satuan_id ? Number(editForm.satuan_id) : null,
                     sumber_data: editForm.sumber_data,
-                    tematik_ids: editForm.tematik_ids
+                    tematik_ids: editForm.tematik_ids,
+                    sub_ids: editForm.sub_ids,
+                    parent_ids: editForm.parent_ids
                 }),
                 api.dataMakro.setPegawai(editingIndicator.id, editForm.pegawai_ids)
             ]);
@@ -173,11 +198,15 @@ const SettingDataMakro = () => {
                 setIndicators(prev => prev.map(ind => ind.id === editingIndicator.id ? {
                     ...ind,
                     nama_data: editForm.nama_data,
+                    singkatan: editForm.singkatan.trim() || null,
                     satuan_id: editForm.satuan_id ? Number(editForm.satuan_id) : null,
                     satuan_nama: updatedSatuanName || ind.satuan_nama,
                     sumber_data: editForm.sumber_data,
                     tematik_ids: editForm.tematik_ids,
                     tematik_nama: updatedTematikNames,
+                    sub_ids: editForm.sub_ids,
+                    parent_ids: editForm.parent_ids,
+                    parent_id: editForm.parent_ids[0] || null,
                     assigned_pegawai_ids: editForm.pegawai_ids
                 } : ind));
 
@@ -199,7 +228,7 @@ const SettingDataMakro = () => {
         {
             header: 'Indikator Makro',
             key: 'nama_data',
-            className: 'w-[42%]',
+            className: 'w-[34%]',
             render: (item: MacroIndicator) => {
                 const tematikBadgeList = item.tematik_nama ? item.tematik_nama.split(', ') : [];
                 const currentSelection = assignments[item.id] !== undefined ? assignments[item.id] : (item.assigned_pegawai_ids || []);
@@ -212,7 +241,7 @@ const SettingDataMakro = () => {
                         title={`Indikator: ${item.nama_data}\nPenanggung Jawab: ${pjNames || 'Belum ada pegawai ditugaskan'}`}
                     >
                         <span className="text-sm font-bold text-slate-800 tracking-tight leading-tight">
-                            {item.nama_data}
+                            {item.singkatan ? `${item.nama_data} - ${item.singkatan}` : item.nama_data}
                         </span>
                         <div className="flex items-center gap-1.5 flex-wrap">
                             {tematikBadgeList.length > 0 ? (
@@ -242,9 +271,47 @@ const SettingDataMakro = () => {
             }
         },
         {
+            header: 'Sub Indikator Makro',
+            key: 'sub_indikator',
+            className: 'w-[26%]',
+            render: (item: MacroIndicator) => {
+                const subItems = indicators.filter(i => (item.sub_ids || []).includes(i.id));
+                const effectiveParentIds = item.parent_ids || (item.parent_id ? [item.parent_id] : []);
+                const parentItems = indicators.filter(i => effectiveParentIds.includes(i.id));
+
+                return (
+                    <div className="flex items-center gap-1.5 flex-wrap py-1">
+                        {subItems.length > 0 ? (
+                            subItems.map(sItem => (
+                                <span
+                                    key={`sub-badge-${sItem.id}`}
+                                    className="inline-flex items-center gap-1 text-[10.5px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200/70 shadow-2xs"
+                                >
+                                    {sItem.singkatan ? `${sItem.nama_data} - ${sItem.singkatan}` : sItem.nama_data}
+                                </span>
+                            ))
+                        ) : parentItems.length > 0 ? (
+                            parentItems.map(pItem => (
+                                <span
+                                    key={`parent-badge-${pItem.id}`}
+                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/70"
+                                >
+                                    Sub dari: {pItem.singkatan || pItem.nama_data}
+                                </span>
+                            ))
+                        ) : (
+                            <span className="text-xs text-slate-400 italic">
+                                -
+                            </span>
+                        )}
+                    </div>
+                );
+            }
+        },
+        {
             header: 'Pegawai Penanggung Jawab',
             key: 'pegawai',
-            className: 'w-[48%]',
+            className: 'w-[32%]',
             render: (item: MacroIndicator) => {
                 const currentSelection = assignments[item.id] !== undefined ? assignments[item.id] : (item.assigned_pegawai_ids || []);
                 const assignedPegawaiObjects = pegawaiList.filter(p => currentSelection.includes(p.id));
@@ -273,7 +340,7 @@ const SettingDataMakro = () => {
         {
             header: 'Aksi',
             key: 'aksi',
-            className: 'w-[10%] text-center',
+            className: 'w-[8%] text-center',
             render: (item: MacroIndicator) => {
                 if (!canEdit) return null;
                 return (
@@ -337,8 +404,8 @@ const SettingDataMakro = () => {
                 <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
                     <BaseDataTable
                         title="Penugasan Pegawai per Indikator"
-                        searchPlaceholder="Cari indikator atau tematik..."
-                        searchKey={(item: MacroIndicator) => `${item.nama_data} ${item.tematik_nama || ''} ${item.satuan_nama || ''} ${item.sumber_data || ''}`}
+                        searchPlaceholder="Cari indikator, singkatan, atau tematik..."
+                        searchKey={(item: MacroIndicator) => `${item.nama_data} ${item.singkatan || ''} ${item.singkatan ? `${item.nama_data} - ${item.singkatan}` : ''} ${item.tematik_nama || ''} ${item.satuan_nama || ''} ${item.sumber_data || ''}`}
                         data={indicators}
                         columns={assignmentColumns}
                         loading={loading}
@@ -405,101 +472,168 @@ const SettingDataMakro = () => {
                 </div>
             )}
 
-            {/* Modal Edit Tunggal: Mengubah SEMUA (Satuan, Sumber, Tagging, Pegawai, Nama) */}
-            {editingIndicator && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-200">
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Modal Edit Tunggal: 2 Panel Kanan-Kiri */}
+            {editingIndicator && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
                         {/* Modal Header */}
-                        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                        <div className="px-7 sm:px-8 py-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
                             <div>
-                                <h3 className="text-base font-black text-slate-800">Edit Data & Penugasan Indikator</h3>
-                                <p className="text-xs text-slate-500 font-medium">Ubah nama indikator, satuan, sumber data, tagging tematik, dan pegawai penanggung jawab</p>
+                                <h3 className="text-lg font-black text-slate-800 tracking-tight">Edit Data & Penugasan Indikator</h3>
+                                <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">Ubah informasi indikator di panel kiri, serta pemilihan sub, tagging, dan penanggung jawab di panel kanan</p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setEditingIndicator(null)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 transition-all cursor-pointer"
+                                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-all cursor-pointer"
                             >
-                                <X size={18} />
+                                <X size={20} />
                             </button>
                         </div>
 
                         {/* Modal Form */}
-                        <form onSubmit={handleSaveIndicator} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto custom-scrollbar">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">Nama Indikator Makro</label>
-                                <textarea
-                                    rows={2}
-                                    value={editForm.nama_data}
-                                    onChange={(e) => setEditForm(prev => ({ ...prev, nama_data: e.target.value }))}
-                                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none"
-                                    required
-                                />
-                            </div>
+                        <form onSubmit={handleSaveIndicator} className="p-7 sm:p-8 flex-1 overflow-y-auto custom-scrollbar flex flex-col justify-between">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                                {/* PANEL KIRI: Identitas & Atribut Dasar */}
+                                <div className="space-y-5">
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">Nama Indikator Makro</label>
+                                        <textarea
+                                            rows={4}
+                                            value={editForm.nama_data}
+                                            onChange={(e) => setEditForm(prev => ({ ...prev, nama_data: e.target.value }))}
+                                            className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none"
+                                            required
+                                        />
+                                    </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">Satuan Metrik</label>
-                                    <select
-                                        value={editForm.satuan_id || ''}
-                                        onChange={(e) => setEditForm(prev => ({ ...prev, satuan_id: e.target.value ? Number(e.target.value) : null }))}
-                                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none cursor-pointer"
-                                    >
-                                        <option value="">- Pilih Satuan -</option>
-                                        {satuans.map(s => (
-                                            <option key={s.id} value={s.id}>{s.satuan}</option>
-                                        ))}
-                                    </select>
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">Singkatan</label>
+                                        <input
+                                            type="text"
+                                            placeholder="Contoh: IPM, UHH, RLS, HLS, PDRB"
+                                            value={editForm.singkatan}
+                                            onChange={(e) => setEditForm(prev => ({ ...prev, singkatan: e.target.value }))}
+                                            className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
+                                        />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">Satuan Metrik</label>
+                                            <select
+                                                value={editForm.satuan_id || ''}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, satuan_id: e.target.value ? Number(e.target.value) : null }))}
+                                                className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none cursor-pointer"
+                                            >
+                                                <option value="">- Pilih Satuan -</option>
+                                                {satuans.map(s => (
+                                                    <option key={s.id} value={s.id}>{s.satuan}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">Sumber Data</label>
+                                            <input
+                                                type="text"
+                                                placeholder="Contoh: BPS / Walidata"
+                                                value={editForm.sumber_data}
+                                                onChange={(e) => setEditForm(prev => ({ ...prev, sumber_data: e.target.value }))}
+                                                className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
+                                            />
+                                        </div>
+                                    </div>
                                 </div>
 
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">Sumber Data</label>
-                                    <input
-                                        type="text"
-                                        placeholder="Contoh: BPS / Walidata"
-                                        value={editForm.sumber_data}
-                                        onChange={(e) => setEditForm(prev => ({ ...prev, sumber_data: e.target.value }))}
-                                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
-                                    />
+                                {/* PANEL KANAN: Pemilihan Sub, Tagging, dan Penanggung Jawab */}
+                                <div className="space-y-5 bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 sm:p-6">
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                                            Pilih Sub Indikator (Bisa Pilih Lebih Dari Satu)
+                                        </label>
+                                        {editForm.parent_ids.length > 0 && (
+                                            <div className="mb-2 flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-amber-50 border border-amber-200/80 text-xs">
+                                                <span className="font-semibold text-amber-800">Status saat ini sub dari:</span>
+                                                {editForm.parent_ids.map(pid => {
+                                                    const pInd = indicators.find(i => i.id === pid);
+                                                    return (
+                                                        <span
+                                                            key={`edit-parent-${pid}`}
+                                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-amber-300 text-amber-900 font-bold"
+                                                        >
+                                                            <span>{pInd ? (pInd.singkatan || pInd.nama_data) : `#${pid}`}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setEditForm(prev => ({
+                                                                    ...prev,
+                                                                    parent_ids: prev.parent_ids.filter(id => id !== pid)
+                                                                }))}
+                                                                className="text-amber-600 hover:text-rose-600 cursor-pointer"
+                                                                title="Lepas dari induk ini"
+                                                            >
+                                                                <X size={12} />
+                                                            </button>
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                        <SearchableSelect
+                                            value={editForm.sub_ids}
+                                            onChange={(val: any) => setEditForm(prev => ({ ...prev, sub_ids: val }))}
+                                            options={indicators
+                                                .filter(ind => ind.id !== editingIndicator?.id)
+                                                .sort((a, b) => (a.nama_data || '').localeCompare(b.nama_data || '', 'id', { sensitivity: 'base' }))
+                                                .map(ind => ({
+                                                    id: ind.id,
+                                                    label: ind.singkatan ? `${ind.nama_data} - ${ind.singkatan}` : ind.nama_data
+                                                }))}
+                                            label="Pilih satu atau beberapa sub indikator..."
+                                            keyField="id"
+                                            displayField="label"
+                                            multiple
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                                            Tagging Prioritas / Tematik (Bisa Pilih Lebih Dari Satu)
+                                        </label>
+                                        <SearchableSelect
+                                            value={editForm.tematik_ids}
+                                            onChange={(val: any) => setEditForm(prev => ({ ...prev, tematik_ids: val }))}
+                                            options={tematiks}
+                                            label="Pilih satu atau beberapa tematik..."
+                                            keyField="id"
+                                            displayField="nama"
+                                            multiple
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                                            Pegawai Penanggung Jawab (Bisa Pilih Lebih Dari Satu)
+                                        </label>
+                                        <SearchableSelect
+                                            value={editForm.pegawai_ids}
+                                            onChange={(val: any) => setEditForm(prev => ({ ...prev, pegawai_ids: val }))}
+                                            options={pegawaiList}
+                                            label="Pilih satu atau beberapa pegawai penanggung jawab..."
+                                            keyField="id"
+                                            displayField="nama_lengkap"
+                                            multiple
+                                        />
+                                    </div>
                                 </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Tagging Prioritas / Tematik (Bisa Pilih Lebih Dari Satu)
-                                </label>
-                                <SearchableSelect
-                                    value={editForm.tematik_ids}
-                                    onChange={(val: any) => setEditForm(prev => ({ ...prev, tematik_ids: val }))}
-                                    options={tematiks}
-                                    label="Pilih satu atau beberapa tematik..."
-                                    keyField="id"
-                                    displayField="nama"
-                                    multiple
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    Pegawai Penanggung Jawab (Bisa Pilih Lebih Dari Satu)
-                                </label>
-                                <SearchableSelect
-                                    value={editForm.pegawai_ids}
-                                    onChange={(val: any) => setEditForm(prev => ({ ...prev, pegawai_ids: val }))}
-                                    options={pegawaiList}
-                                    label="Pilih satu atau beberapa pegawai penanggung jawab..."
-                                    keyField="id"
-                                    displayField="nama_lengkap"
-                                    multiple
-                                />
                             </div>
 
                             {/* Modal Actions - Tombol Ceklis Muncul untuk Simpan Perubahan */}
-                            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
+                            <div className="pt-5 mt-7 border-t border-slate-200 flex items-center justify-end gap-3">
                                 <button
                                     type="button"
                                     onClick={() => setEditingIndicator(null)}
-                                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
+                                    className="px-5 py-3 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
                                 >
                                     Batal
                                 </button>
@@ -515,7 +649,8 @@ const SettingDataMakro = () => {
                             </div>
                         </form>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );
