@@ -405,6 +405,46 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
       console.error('Failed to auto-ensure data makro tables/indicators on startup:', makroStartupErr.message);
     }
 
+    // One-time migration: convert Bapperida users without bidang from Admin Instansi/Admin Bapperida to User Bapperida + Staf
+    try {
+      const [migFlag] = await db.query(
+        "SELECT setting_value FROM user_dashboard_settings WHERE user_id = 0 AND setting_key = 'fix_bapperida_no_bidang_role_v1'"
+      );
+      if (migFlag.length === 0) {
+        const [roleRows] = await db.query("SELECT id, tipe_user FROM master_tipe_user");
+        const [jabRows] = await db.query("SELECT id, jabatan FROM master_jabatan");
+        const [instRows] = await db.query(
+          "SELECT id FROM master_instansi_daerah WHERE LOWER(singkatan) = 'bapperida' OR LOWER(instansi) LIKE '%perencanaan pembangunan%' LIMIT 1"
+        );
+
+        const userBapperidaRole = roleRows.find(r => String(r.tipe_user || '').toLowerCase().trim() === 'user bapperida');
+        const adminRoleIds = roleRows
+          .filter(r => ['admin instansi', 'admin bapperida'].includes(String(r.tipe_user || '').toLowerCase().trim()))
+          .map(r => r.id);
+        const stafJab = jabRows.find(j => ['staf', 'staff'].includes(String(j.jabatan || '').toLowerCase().trim()));
+
+        const targetRoleId = userBapperidaRole ? userBapperidaRole.id : 3;
+        const targetAdminIds = adminRoleIds.length > 0 ? adminRoleIds : [2, 8];
+        const targetStafId = stafJab ? stafJab.id : 19;
+        const targetInstId = instRows.length > 0 ? instRows[0].id : 2;
+
+        const [updRes] = await db.query(
+          `UPDATE profil_pegawai
+           SET tipe_user_id = ?, jabatan_id = COALESCE(NULLIF(jabatan_id, 0), ?)
+           WHERE instansi_id = ?
+             AND (bidang_id IS NULL OR bidang_id = 0)
+             AND tipe_user_id IN (?)`,
+          [targetRoleId, targetStafId, targetInstId, targetAdminIds]
+        );
+        await db.query(
+          "INSERT INTO user_dashboard_settings (user_id, setting_key, setting_value) VALUES (0, 'fix_bapperida_no_bidang_role_v1', 'true') ON DUPLICATE KEY UPDATE setting_value = 'true'"
+        );
+        console.log(`✅ [Migration] fix_bapperida_no_bidang_role_v1 applied: ${updRes.affectedRows} rows updated.`);
+      }
+    } catch (roleMigErr) {
+      console.error('Failed one-time Bapperida no-bidang role migration:', roleMigErr.message);
+    }
+
     const [rows] = await db.query("SELECT COUNT(*) as cnt FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'master_kelurahan'");
     if (rows[0].cnt > 0) {
       const [kelCount] = await db.query("SELECT COUNT(*) as cnt FROM master_kelurahan");
