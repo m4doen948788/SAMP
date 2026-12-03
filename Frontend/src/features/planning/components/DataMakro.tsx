@@ -23,6 +23,7 @@ import {
   Tag,
   History,
   Users,
+  UserCheck,
   Check
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -367,6 +368,7 @@ export const DataMakro: React.FC = () => {
   // View & Control States
   const [viewMode, setViewMode] = useState<'target' | 'realisasi'>('realisasi');
   const [searchTerm, setSearchTerm] = useState('');
+  const [onlyMyAssigned, setOnlyMyAssigned] = useState(false);
 
   // Period / Year Configuration
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -787,20 +789,30 @@ export const DataMakro: React.FC = () => {
     const collapsedSet = new Set(collapsedParentIds);
     const q = searchTerm.trim().toLowerCase();
 
-    const matchesQuery = (d: MacroIndicator) =>
-      formatIndicatorName(d).toLowerCase().includes(q) ||
-      d.nama_data.toLowerCase().includes(q) ||
-      (d.singkatan && d.singkatan.toLowerCase().includes(q)) ||
-      (d.kode && d.kode.toLowerCase().includes(q)) ||
-      (d.tematik_nama && d.tematik_nama.toLowerCase().includes(q)) ||
-      (d.sumber_data && d.sumber_data.toLowerCase().includes(q));
+    const isAssigned = (d: MacroIndicator) =>
+      Boolean(userProfilId && d.assigned_pegawai_ids?.includes(userProfilId));
+
+    const matchesQuery = (d: MacroIndicator) => {
+      if (onlyMyAssigned && !isAssigned(d)) return false;
+      if (!q) return true;
+      return (
+        formatIndicatorName(d).toLowerCase().includes(q) ||
+        d.nama_data.toLowerCase().includes(q) ||
+        (d.singkatan && d.singkatan.toLowerCase().includes(q)) ||
+        (d.kode && d.kode.toLowerCase().includes(q)) ||
+        (d.tematik_nama && d.tematik_nama.toLowerCase().includes(q)) ||
+        (d.sumber_data && d.sumber_data.toLowerCase().includes(q))
+      );
+    };
+
+    const isFiltering = Boolean(q) || onlyMyAssigned;
 
     const result: DisplayRow[] = [];
     for (const parent of parents) {
       const children = (childrenByParent.get(parent.id) || []).slice().sort(sortAlpha);
       const hasChildren = children.length > 0;
 
-      if (!q) {
+      if (!isFiltering) {
         const isExpanded = !collapsedSet.has(parent.id);
         result.push({
           ...parent,
@@ -823,7 +835,7 @@ export const DataMakro: React.FC = () => {
             _childCount: children.length,
             _isExpanded: true
           });
-          const childrenToShow = parentMatches ? children : matchingChildren;
+          const childrenToShow = parentMatches && !onlyMyAssigned ? children : matchingChildren;
           for (const child of childrenToShow) {
             result.push({ ...child, _isSub: true, _parentId: parent.id });
           }
@@ -832,7 +844,12 @@ export const DataMakro: React.FC = () => {
     }
 
     return result;
-  }, [data, searchTerm, collapsedParentIds]);
+  }, [data, searchTerm, collapsedParentIds, onlyMyAssigned, userProfilId]);
+
+  const myAssignedCount = useMemo(
+    () => (userProfilId ? data.filter(d => d.assigned_pegawai_ids?.includes(userProfilId)).length : 0),
+    [data, userProfilId]
+  );
 
   // Export Spreadsheet CSV
   const handleExportCSV = () => {
@@ -956,6 +973,31 @@ export const DataMakro: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {/* Tugas Saya Quick Filter */}
+            {myAssignedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyMyAssigned(prev => !prev)}
+                className={`px-2.5 py-1 rounded-md text-[11px] flex items-center gap-1.5 transition-all cursor-pointer border ${
+                  onlyMyAssigned
+                    ? 'bg-white text-slate-800 border-white font-black shadow-2xs'
+                    : 'bg-black/20 hover:bg-black/30 text-white border-white/25 font-bold'
+                }`}
+                style={onlyMyAssigned ? { color: 'var(--theme-color-1, #0097fe)' } : undefined}
+                title="Tampilkan hanya indikator yang menjadi tanggung jawab saya"
+              >
+                <UserCheck size={12} />
+                <span>Tugas Saya</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-black leading-tight ${
+                    onlyMyAssigned ? 'bg-blue-100 text-blue-700' : 'bg-white/20 text-white'
+                  }`}
+                >
+                  {myAssignedCount}
+                </span>
+              </button>
+            )}
 
             {/* Period Range Dropdown */}
             <div className="relative">
@@ -1224,6 +1266,7 @@ export const DataMakro: React.FC = () => {
                   const rowData = isEditing && editDraft ? editDraft : row;
 
                   const isHighlighted = highlightedRowId === row.id;
+                  const isAssignedToMe = Boolean(userProfilId && row.assigned_pegawai_ids?.includes(userProfilId));
 
                   return (
                     <tr key={row._isSub ? `${row._parentId}-sub-${row.id}` : row.id} ref={(el) => { rowRefs.current[row.id] = el; }} 
@@ -1234,9 +1277,19 @@ export const DataMakro: React.FC = () => {
                       {/* 1. EXCEL ROW NUMBER: sticky left-0, 32px - 100% OPAQUE BACKGROUND */}
                       <td 
                         className={`border-b border-r border-slate-300 text-slate-500 text-[10px] font-bold text-center py-2 sticky select-none ${
-                          isEditing ? 'bg-[#fef3c7]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#e2e8f0]' : 'bg-[#f1f5f9] group-hover/row:bg-[#e2e8f0]'
+                          isEditing ? 'bg-[#fef3c7]' : isAssignedToMe ? 'bg-[#e0f2fe] text-blue-700' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#e2e8f0]' : 'bg-[#f1f5f9] group-hover/row:bg-[#e2e8f0]'
                         }`}
-                        style={{ left: '0px', width: '32px', minWidth: '32px', maxWidth: '32px', zIndex: 30 }}
+                        style={{
+                          left: '0px',
+                          width: '32px',
+                          minWidth: '32px',
+                          maxWidth: '32px',
+                          zIndex: 30,
+                          ...(isAssignedToMe && !isEditing && !isHighlighted
+                            ? { boxShadow: 'inset 3px 0 0 0 var(--theme-color-1, #0097fe)' }
+                            : {})
+                        }}
+                        title={isAssignedToMe ? 'Indikator tanggung jawab Anda' : undefined}
                       >
                         {row._isSub ? '•' : filteredData.slice(0, rowIdx + 1).filter(r => !r._isSub).length}
                       </td>
@@ -1244,7 +1297,7 @@ export const DataMakro: React.FC = () => {
                       {/* 2. FROZEN INDIKATOR NAME: sticky left-[32px], 265px - 100% OPAQUE, SHADOW SEPARATION */}
                       <td 
                         className={`border-b border-r-2 border-slate-300 px-2.5 py-1 font-sans text-slate-800 sticky shadow-[3px_0_5px_-2px_rgba(0,0,0,0.18)] ${
-                          isEditing ? 'bg-[#fef3c7]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#f1f5f9]' : 'bg-[#ffffff] group-hover/row:bg-[#f8fafc]'
+                          isEditing ? 'bg-[#fef3c7]' : isAssignedToMe ? 'bg-[#f0f9ff] group-hover/row:bg-[#e0f2fe]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#f1f5f9]' : 'bg-[#ffffff] group-hover/row:bg-[#f8fafc]'
                         }`}
                         style={{ left: '32px', width: '265px', minWidth: '265px', maxWidth: '265px', zIndex: 30 }}
                         title={`Indikator: ${formatIndicatorName(row)}\nPenanggung Jawab: ${
@@ -1282,7 +1335,6 @@ export const DataMakro: React.FC = () => {
                               {row._isSub && (
                                 <CornerDownRight size={11} className="mt-1 text-slate-400 shrink-0" />
                               )}
-                              {!userCanEditValues && <Lock size={11} className="mt-1 text-slate-300 shrink-0" />}
                               <span className={`break-words leading-snug text-slate-800 ${row._isSub ? 'font-normal text-[12px]' : 'font-medium text-[13px]'}`}>
                                 {formatIndicatorName(row)}
                               </span>
@@ -1293,14 +1345,19 @@ export const DataMakro: React.FC = () => {
                                 title={`Penanggung Jawab: ${row.assigned_pegawai_names.join(', ')}`}
                               >
                                 <div className="flex items-center -space-x-3.5">
-                                  {row.assigned_pegawai_names.slice(0, 2).map((name, idx) => (
-                                    <span
-                                      key={`${row.id}-pic-${idx}`}
-                                      className={`w-[18px] h-[18px] rounded-full ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black tracking-tighter shadow-2xs ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
-                                    >
-                                      {getInitials(name)}
-                                    </span>
-                                  ))}
+                                  {row.assigned_pegawai_names.slice(0, 2).map((name, idx) => {
+                                    const isMe = Boolean(userProfilId && row.assigned_pegawai_ids?.[idx] === userProfilId);
+                                    return (
+                                      <span
+                                        key={`${row.id}-pic-${idx}`}
+                                        className={`w-[18px] h-[18px] rounded-full flex items-center justify-center text-[7.5px] font-black tracking-tighter shadow-2xs ${
+                                          isMe ? 'ring-2 ring-[var(--theme-color-1,#0097fe)] z-10' : 'ring-1.5 ring-white'
+                                        } ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
+                                      >
+                                        {getInitials(name)}
+                                      </span>
+                                    );
+                                  })}
                                 </div>
                                 {row.assigned_pegawai_names.length > 2 && (
                                   <span className="-ml-1 z-10 w-[18px] h-[18px] rounded-full bg-slate-100 text-slate-600 ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black shadow-2xs">
