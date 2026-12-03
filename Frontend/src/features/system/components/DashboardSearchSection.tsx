@@ -557,12 +557,17 @@ export function DashboardSearchSection({
                           <button
                             key={dm.id}
                             type="button"
-                            onClick={() => onNavigate(cat.targetPage)}
+                            onClick={() => {
+                              try {
+                                sessionStorage.setItem('data_makro_focus_id', String(dm.id));
+                              } catch {}
+                              onNavigate(cat.targetPage);
+                            }}
                             className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-2.5 cursor-pointer group"
                           >
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-bold text-slate-800 truncate group-hover:text-[var(--theme-color-1)]">
-                                {dm.nama_data}
+                                {dm.singkatan ? `${dm.nama_data} - ${dm.singkatan}` : dm.nama_data}
                               </p>
                               <p className="text-[10px] text-slate-400 font-semibold truncate mt-0.5">
                                 {[dm.kode, dm.tematik_nama, dm.satuan_nama].filter(Boolean).join(' • ') || 'Data Makro'}

@@ -16,6 +16,8 @@ router.get('/user-selection', optionalAuth, dataMakroController.getUserChartSele
 router.post('/user-selection', verifyToken, dataMakroController.saveUserChartSelection);
 router.get('/user-collapsed', optionalAuth, dataMakroController.getUserCollapsedIds);
 router.post('/user-collapsed', verifyToken, dataMakroController.saveUserCollapsedIds);
+router.get('/user-field-heights', optionalAuth, dataMakroController.getUserFieldHeights);
+router.post('/user-field-heights', verifyToken, dataMakroController.saveUserFieldHeights);
 router.post('/', verifyToken, dataMakroController.create);
 router.put('/:id', verifyToken, dataMakroController.update);
 router.delete('/:id', verifyToken, dataMakroController.remove);

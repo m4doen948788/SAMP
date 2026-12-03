@@ -24,7 +24,9 @@ import {
   History,
   Users,
   UserCheck,
-  Check
+  Check,
+  Sigma,
+  ClipboardEdit
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { BapperidaCurvesHeader, BapperidaSymbol } from '@/src/components/shared/BapperidaBrand';
@@ -35,6 +37,8 @@ interface MacroIndicator {
   kode: string;
   nama_data: string;
   singkatan?: string | null;
+  rumus?: string | null;
+  definisi?: string | null;
   tematik_id: number | null;
   tematik_ids?: number[];
   sumber_data: string | null;
@@ -43,6 +47,7 @@ interface MacroIndicator {
   is_active: number;
   parent_id: number | null;
   parent_ids?: number[];
+  sub_ids?: number[];
   tematik_nama?: string;
   satuan_nama?: string;
   nilai: Record<string, string>; 
@@ -97,11 +102,18 @@ function formatIndicatorName(row: { nama_data: string; singkatan?: string | null
 interface AddMacroFormState {
   nama_data: string;
   singkatan: string;
+  rumus: string;
+  definisi: string;
   satuan_id: number | null;
   sumber_data: string;
   tematik_ids: number[];
   parent_ids: number[];
   pegawai_ids: number[];
+}
+
+interface MacroFieldHeights {
+  rumus: number;
+  definisi: number;
 }
 
 interface AddMacroIndicatorModalProps {
@@ -111,6 +123,8 @@ interface AddMacroIndicatorModalProps {
   tematiks: Tematik[];
   pegawaiList: Array<{ id: number; nama_lengkap: string }>;
   indicators: MacroIndicator[];
+  fieldHeights: MacroFieldHeights;
+  onResizeField: (field: 'rumus' | 'definisi', height: number) => void;
   onClose: () => void;
   onSubmit: (form: AddMacroFormState) => void;
 }
@@ -122,12 +136,16 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
   tematiks,
   pegawaiList,
   indicators,
+  fieldHeights,
+  onResizeField,
   onClose,
   onSubmit
 }: AddMacroIndicatorModalProps) {
   const [form, setForm] = useState<AddMacroFormState>({
     nama_data: '',
     singkatan: '',
+    rumus: '',
+    definisi: '',
     satuan_id: null,
     sumber_data: '',
     tematik_ids: [],
@@ -140,6 +158,8 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
       setForm({
         nama_data: '',
         singkatan: '',
+        rumus: '',
+        definisi: '',
         satuan_id: null,
         sumber_data: '',
         tematik_ids: [],
@@ -161,11 +181,35 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
     [indicators]
   );
 
+  const rumusRef = useRef<HTMLTextAreaElement | null>(null);
+  const definisiRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const syncHeights = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (rumusRef.current) onResizeField('rumus', rumusRef.current.offsetHeight);
+        if (definisiRef.current) onResizeField('definisi', definisiRef.current.offsetHeight);
+      }, 250);
+    };
+    const obs = new ResizeObserver(syncHeights);
+    if (rumusRef.current) obs.observe(rumusRef.current);
+    if (definisiRef.current) obs.observe(definisiRef.current);
+    return () => {
+      obs.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [isOpen, onResizeField]);
+
   if (!isOpen) return null;
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.nama_data.trim() || isSubmitting) return;
+    if (rumusRef.current) onResizeField('rumus', rumusRef.current.offsetHeight);
+    if (definisiRef.current) onResizeField('definisi', definisiRef.current.offsetHeight);
     onSubmit(form);
   };
 
@@ -257,6 +301,18 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
                   />
                 </div>
               </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Rumus</label>
+                <textarea
+                  ref={rumusRef}
+                  placeholder="Contoh: (Jumlah Penduduk Miskin / Total Penduduk) × 100%"
+                  value={form.rumus}
+                  onChange={(e) => setForm(prev => ({ ...prev, rumus: e.target.value }))}
+                  style={{ height: `${fieldHeights.rumus}px`, minHeight: '64px', maxHeight: '420px' }}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-y"
+                />
+              </div>
             </div>
 
             <div className="space-y-4 bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5">
@@ -304,6 +360,18 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
                   multiple
                 />
               </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Definisi / Keterangan</label>
+                <textarea
+                  ref={definisiRef}
+                  placeholder="Jelaskan definisi operasional atau keterangan indikator..."
+                  value={form.definisi}
+                  onChange={(e) => setForm(prev => ({ ...prev, definisi: e.target.value }))}
+                  style={{ height: `${fieldHeights.definisi}px`, minHeight: '72px', maxHeight: '420px' }}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-y"
+                />
+              </div>
             </div>
           </div>
 
@@ -338,6 +406,303 @@ interface Tematik {
   nama: string;
 }
 
+interface EditMacroFormState extends AddMacroFormState {
+  id: number;
+}
+
+interface EditMacroIndicatorModalProps {
+  row: MacroIndicator | null;
+  isSubmitting: boolean;
+  satuans: Satuan[];
+  tematiks: Tematik[];
+  pegawaiList: Array<{ id: number; nama_lengkap: string }>;
+  indicators: MacroIndicator[];
+  fieldHeights: MacroFieldHeights;
+  onResizeField: (field: 'rumus' | 'definisi', height: number) => void;
+  onClose: () => void;
+  onSubmit: (form: EditMacroFormState) => void;
+}
+
+const EditMacroIndicatorModal = React.memo(function EditMacroIndicatorModal({
+  row,
+  isSubmitting,
+  satuans,
+  tematiks,
+  pegawaiList,
+  indicators,
+  fieldHeights,
+  onResizeField,
+  onClose,
+  onSubmit
+}: EditMacroIndicatorModalProps) {
+  const [form, setForm] = useState<EditMacroFormState>({
+    id: 0,
+    nama_data: '',
+    singkatan: '',
+    rumus: '',
+    definisi: '',
+    satuan_id: null,
+    sumber_data: '',
+    tematik_ids: [],
+    parent_ids: [],
+    pegawai_ids: []
+  });
+
+  useEffect(() => {
+    if (row) {
+      setForm({
+        id: row.id,
+        nama_data: row.nama_data || '',
+        singkatan: row.singkatan || '',
+        rumus: row.rumus || '',
+        definisi: row.definisi || '',
+        satuan_id: row.satuan_id ?? null,
+        sumber_data: row.sumber_data || '',
+        tematik_ids: row.tematik_ids || (row.tematik_id ? [row.tematik_id] : []),
+        parent_ids: row.sub_ids || [],
+        pegawai_ids: row.assigned_pegawai_ids || []
+      });
+    }
+  }, [row]);
+
+  const subOptions = useMemo(
+    () =>
+      indicators
+        .filter(ind => ind.id !== row?.id)
+        .slice()
+        .sort((a, b) => (a.nama_data || '').localeCompare(b.nama_data || '', 'id', { sensitivity: 'base' }))
+        .map(ind => ({
+          id: ind.id,
+          label: formatIndicatorName(ind)
+        })),
+    [indicators, row?.id]
+  );
+
+  const rumusRef = useRef<HTMLTextAreaElement | null>(null);
+  const definisiRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!row || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const syncHeights = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (rumusRef.current) onResizeField('rumus', rumusRef.current.offsetHeight);
+        if (definisiRef.current) onResizeField('definisi', definisiRef.current.offsetHeight);
+      }, 250);
+    };
+    const obs = new ResizeObserver(syncHeights);
+    if (rumusRef.current) obs.observe(rumusRef.current);
+    if (definisiRef.current) obs.observe(definisiRef.current);
+    return () => {
+      obs.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [row, onResizeField]);
+
+  if (!row) return null;
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.nama_data.trim() || isSubmitting) return;
+    if (rumusRef.current) onResizeField('rumus', rumusRef.current.offsetHeight);
+    if (definisiRef.current) onResizeField('definisi', definisiRef.current.offsetHeight);
+    onSubmit(form);
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200"
+      onClick={() => !isSubmitting && onClose()}
+    >
+      <div
+        className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-7 sm:px-8 py-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-xs shrink-0"
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+            >
+              <Edit2 size={18} strokeWidth={2.3} />
+            </div>
+            <div>
+              <h3 className="text-lg font-black text-slate-800 tracking-tight">Edit Indikator Data Makro</h3>
+              <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
+                Perbarui informasi indikator, rumus, definisi, dan pengelompokan sub-indikator
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => !isSubmitting && onClose()}
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-all cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <form onSubmit={handleFormSubmit} className="p-7 sm:p-8 flex-1 overflow-y-auto custom-scrollbar flex flex-col justify-between">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="space-y-5">
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Nama Indikator Makro <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={form.nama_data}
+                  onChange={(e) => setForm(prev => ({ ...prev, nama_data: e.target.value }))}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Singkatan</label>
+                <input
+                  type="text"
+                  placeholder="Contoh: IPM, UHH, RLS, HLS, PDRB"
+                  value={form.singkatan}
+                  onChange={(e) => setForm(prev => ({ ...prev, singkatan: e.target.value }))}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Satuan Metrik</label>
+                  <select
+                    value={form.satuan_id || ''}
+                    onChange={(e) => setForm(prev => ({ ...prev, satuan_id: e.target.value ? Number(e.target.value) : null }))}
+                    className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none cursor-pointer"
+                  >
+                    <option value="">- Pilih Satuan -</option>
+                    {satuans.map(s => (
+                      <option key={s.id} value={s.id}>{s.satuan}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Sumber Data</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: BPS / Walidata"
+                    value={form.sumber_data}
+                    onChange={(e) => setForm(prev => ({ ...prev, sumber_data: e.target.value }))}
+                    className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Rumus</label>
+                <textarea
+                  ref={rumusRef}
+                  placeholder="Contoh: (Jumlah Penduduk Miskin / Total Penduduk) × 100%"
+                  value={form.rumus}
+                  onChange={(e) => setForm(prev => ({ ...prev, rumus: e.target.value }))}
+                  style={{ height: `${fieldHeights.rumus}px`, minHeight: '64px', maxHeight: '420px' }}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-y"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-5 bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 sm:p-6">
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Pilih Sub Indikator (Bisa Pilih Lebih Dari Satu)
+                </label>
+                <SearchableSelect
+                  value={form.parent_ids}
+                  onChange={(val: any) => setForm(prev => ({ ...prev, parent_ids: val }))}
+                  options={subOptions}
+                  label="Pilih satu atau beberapa sub indikator..."
+                  keyField="id"
+                  displayField="label"
+                  multiple
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                  Tagging Prioritas / Tematik (Bisa Pilih Lebih Dari Satu)
+                </label>
+                <SearchableSelect
+                  value={form.tematik_ids}
+                  onChange={(val: any) => setForm(prev => ({ ...prev, tematik_ids: val }))}
+                  options={tematiks}
+                  label="Pilih satu atau beberapa tematik..."
+                  keyField="id"
+                  displayField="nama"
+                  multiple
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-sm font-bold text-slate-700">
+                    Pegawai Penanggung Jawab
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-400">
+                    <Lock size={11} />
+                    <span>Dikunci</span>
+                  </span>
+                </div>
+                <SearchableSelect
+                  value={form.pegawai_ids}
+                  onChange={() => {}}
+                  options={pegawaiList}
+                  label="Pegawai penanggung jawab..."
+                  keyField="id"
+                  displayField="nama_lengkap"
+                  multiple
+                  disabled
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">Definisi / Keterangan</label>
+                <textarea
+                  ref={definisiRef}
+                  placeholder="Jelaskan definisi operasional atau keterangan indikator..."
+                  value={form.definisi}
+                  onChange={(e) => setForm(prev => ({ ...prev, definisi: e.target.value }))}
+                  style={{ height: `${fieldHeights.definisi}px`, minHeight: '72px', maxHeight: '420px' }}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none resize-y"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-5 mt-7 border-t border-slate-200 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="px-5 py-3 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="px-6 py-3 rounded-xl text-sm font-black text-white shadow-md hover:brightness-95 active:scale-95 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
+            >
+              {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} strokeWidth={2.5} />}
+              <span>Simpan Perubahan</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+});
+
 export const DataMakro: React.FC = () => {
   const { user } = useAuth();
   const userProfilId = user?.profil_pegawai_id; 
@@ -369,6 +734,7 @@ export const DataMakro: React.FC = () => {
   const [viewMode, setViewMode] = useState<'target' | 'realisasi'>('realisasi');
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyMyAssigned, setOnlyMyAssigned] = useState(false);
+  const [showRumusCol, setShowRumusCol] = useState(false);
 
   // Period / Year Configuration
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -410,8 +776,71 @@ export const DataMakro: React.FC = () => {
   // Add Data Makro Modal & 3-second Row Highlight
   const [showAddModal, setShowAddModal] = useState(false);
   const [isCreatingMacro, setIsCreatingMacro] = useState(false);
+  const [editModalRow, setEditModalRow] = useState<MacroIndicator | null>(null);
+  const [isUpdatingMacroMeta, setIsUpdatingMacroMeta] = useState(false);
   const [pegawaiList, setPegawaiList] = useState<Array<{ id: number; nama_lengkap: string }>>([]);
   const [highlightedRowId, setHighlightedRowId] = useState<number | null>(null);
+
+  // Persisted vertical heights for Rumus & Definisi textareas per user
+  const fieldHeightsStorageKey = useMemo(
+    () => (user?.id ? `data_makro_field_heights_${user.id}` : 'data_makro_field_heights_guest'),
+    [user?.id]
+  );
+  const [fieldHeights, setFieldHeights] = useState<MacroFieldHeights>(() => {
+    try {
+      const key = user?.id ? `data_makro_field_heights_${user.id}` : 'data_makro_field_heights_guest';
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          rumus: typeof parsed?.rumus === 'number' ? parsed.rumus : 76,
+          definisi: typeof parsed?.definisi === 'number' ? parsed.definisi : 96
+        };
+      }
+    } catch {}
+    return { rumus: 76, definisi: 96 };
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!user?.id) return;
+      try {
+        const res = await api.dataMakro.getUserFieldHeights();
+        if (!cancelled && res && res.success && res.data) {
+          const next: MacroFieldHeights = {
+            rumus: typeof res.data.rumus === 'number' ? res.data.rumus : 76,
+            definisi: typeof res.data.definisi === 'number' ? res.data.definisi : 96
+          };
+          setFieldHeights(next);
+          try {
+            localStorage.setItem(fieldHeightsStorageKey, JSON.stringify(next));
+          } catch {}
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, fieldHeightsStorageKey]);
+
+  const handleResizeField = useCallback(
+    (field: 'rumus' | 'definisi', rawHeight: number) => {
+      const clamped = Math.min(480, Math.max(60, Math.round(rawHeight)));
+      setFieldHeights(prev => {
+        if (prev[field] === clamped) return prev;
+        const next = { ...prev, [field]: clamped };
+        try {
+          localStorage.setItem(fieldHeightsStorageKey, JSON.stringify(next));
+        } catch {}
+        if (user?.id) {
+          api.dataMakro.saveUserFieldHeights(next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [fieldHeightsStorageKey, user?.id]
+  );
 
   // Persisted Expand/Collapse state per user (default: all expanded => collapsedIds = [])
   const collapsedStorageKey = useMemo(
@@ -560,7 +989,7 @@ export const DataMakro: React.FC = () => {
     try {
       const promises = [];
       
-      const metaChanged = ['nama_data', 'kode', 'tematik_id', 'tematik_ids', 'sumber_data', 'satuan_id'].some(
+      const metaChanged = ['nama_data', 'rumus', 'definisi', 'kode', 'tematik_id', 'tematik_ids', 'sumber_data', 'satuan_id'].some(
         k => (editDraft as Record<string, any>)[k] !== (original as Record<string, any>)[k]
       );
       if (metaChanged) {
@@ -678,6 +1107,51 @@ export const DataMakro: React.FC = () => {
     setShowAddModal(false);
   }, []);
 
+  const openEditMetaModal = useCallback((row: MacroIndicator) => {
+    setEditModalRow(row);
+    if (pegawaiList.length === 0) {
+      api.profilPegawai.getAll()
+        .then((res: any) => {
+          if (res && res.success && Array.isArray(res.data)) {
+            setPegawaiList(res.data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [pegawaiList.length]);
+
+  const handleCloseEditMetaModal = useCallback(() => {
+    setEditModalRow(null);
+  }, []);
+
+  const handleUpdateMacroMeta = useCallback(async (submittedForm: EditMacroFormState) => {
+    if (!submittedForm.id || !submittedForm.nama_data.trim()) return;
+    setIsUpdatingMacroMeta(true);
+    try {
+      const res = await api.dataMakro.update(submittedForm.id, {
+        nama_data: submittedForm.nama_data.trim(),
+        singkatan: submittedForm.singkatan.trim() || null,
+        rumus: submittedForm.rumus.trim() || null,
+        definisi: submittedForm.definisi.trim() || null,
+        satuan_id: submittedForm.satuan_id ? Number(submittedForm.satuan_id) : null,
+        sumber_data: submittedForm.sumber_data.trim(),
+        tematik_ids: submittedForm.tematik_ids,
+        sub_ids: submittedForm.parent_ids
+      });
+      if (res && res.success) {
+        setEditModalRow(null);
+        await fetchData(true);
+      } else {
+        alert(res?.message || 'Gagal menyimpan perubahan indikator');
+      }
+    } catch (err: any) {
+      console.error('Update indicator failed:', err);
+      alert('Terjadi kesalahan saat menyimpan: ' + (err.message || 'Silakan coba lagi'));
+    } finally {
+      setIsUpdatingMacroMeta(false);
+    }
+  }, [fetchData]);
+
   const handleCreateMacro = useCallback(async (submittedForm: AddMacroFormState) => {
     if (!isAuthorizedToAdd || !submittedForm.nama_data.trim()) return;
     setIsCreatingMacro(true);
@@ -685,6 +1159,8 @@ export const DataMakro: React.FC = () => {
       const payload = {
         nama_data: submittedForm.nama_data.trim(),
         singkatan: submittedForm.singkatan.trim() || null,
+        rumus: submittedForm.rumus.trim() || null,
+        definisi: submittedForm.definisi.trim() || null,
         kode: '',
         satuan_id: submittedForm.satuan_id ? Number(submittedForm.satuan_id) : null,
         sumber_data: submittedForm.sumber_data.trim(),
@@ -721,13 +1197,40 @@ export const DataMakro: React.FC = () => {
   }, [isAuthorizedToAdd, data.length, fetchData]);
 
   useEffect(() => {
+    if (loading || data.length === 0) return;
+    try {
+      const focusRaw = sessionStorage.getItem('data_makro_focus_id');
+      if (!focusRaw) return;
+      sessionStorage.removeItem('data_makro_focus_id');
+      const targetId = Number(focusRaw);
+      if (Number.isNaN(targetId)) return;
+
+      const targetRow = data.find(d => d.id === targetId);
+      if (!targetRow) return;
+
+      const parentIdsToExpand =
+        targetRow.parent_ids && targetRow.parent_ids.length > 0
+          ? targetRow.parent_ids
+          : targetRow.parent_id
+          ? [targetRow.parent_id]
+          : [];
+      if (parentIdsToExpand.length > 0) {
+        setCollapsedParentIds(prev => prev.filter(id => !parentIdsToExpand.includes(id)));
+      }
+      setSearchTerm('');
+      setOnlyMyAssigned(false);
+      setHighlightedRowId(targetId);
+    } catch {}
+  }, [loading, data]);
+
+  useEffect(() => {
     if (!highlightedRowId) return;
     const scrollTimer = setTimeout(() => {
       const el = rowRefs.current[highlightedRowId];
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    }, 60);
+    }, 80);
     const clearTimer = setTimeout(() => {
       setHighlightedRowId(null);
     }, 3100);
@@ -1089,6 +1592,7 @@ export const DataMakro: React.FC = () => {
             <colgroup>
               <col style={{ width: '32px' }} />   {/* Col 0: # */}
               <col style={{ width: '265px' }} />  {/* Col 1: Indikator Kinerja Makro */}
+              {showRumusCol && <col style={{ width: '240px' }} />} {/* Optional Col: Rumus & Definisi */}
               <col style={{ width: '58px' }} />   {/* Col 2: Satuan */}
               <col style={{ width: '80px' }} />   {/* Col 3: Sumber Data */}
               <col style={{ width: '56px' }} />   {/* Col 4: Tagging Tematik */}
@@ -1134,10 +1638,45 @@ export const DataMakro: React.FC = () => {
                     borderBottom: '2.5px solid var(--theme-color-1, #0097fe)'
                   }}
                 >
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 leading-tight">
-                    Indikator Kinerja Makro
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 leading-tight">
+                      Indikator Kinerja Makro
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRumusCol(prev => !prev)}
+                      className={`p-1 rounded-md transition-all cursor-pointer shrink-0 border ${
+                        showRumusCol
+                          ? 'text-white border-transparent shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800 bg-white/70 hover:bg-white border-slate-200/80'
+                      }`}
+                      style={showRumusCol ? { backgroundColor: 'var(--theme-color-1, #0097fe)' } : undefined}
+                      title={showRumusCol ? 'Tutup kolom Rumus & Definisi' : 'Tampilkan kolom Rumus & Definisi'}
+                    >
+                      <Sigma size={12} strokeWidth={2.5} />
+                    </button>
+                  </div>
                 </th>
+
+                {showRumusCol && (
+                  <th
+                    className="border-r border-slate-300 py-2.5 px-2.5 text-left sticky top-0 select-none"
+                    style={{
+                      position: 'sticky',
+                      top: 0,
+                      zIndex: 40,
+                      width: '240px',
+                      minWidth: '240px',
+                      maxWidth: '240px',
+                      backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)',
+                      borderBottom: '2.5px solid var(--theme-color-1, #0097fe)'
+                    }}
+                  >
+                    <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-700">
+                      Rumus & Definisi
+                    </span>
+                  </th>
+                )}
 
                 {/* 4. Satuan */}
                 <th 
@@ -1245,7 +1784,7 @@ export const DataMakro: React.FC = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={years.length + 6} className="p-12 text-center text-slate-400 font-sans border-b border-slate-200">
+                  <td colSpan={years.length + (showRumusCol ? 7 : 6)} className="p-12 text-center text-slate-400 font-sans border-b border-slate-200">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
                       <span className="text-xs font-bold">Memuat data lembar kerja spreadsheet...</span>
@@ -1254,7 +1793,7 @@ export const DataMakro: React.FC = () => {
                 </tr>
               ) : filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan={years.length + 6} className="p-12 text-center text-slate-400 italic font-sans border-b border-slate-200">
+                  <td colSpan={years.length + (showRumusCol ? 7 : 6)} className="p-12 text-center text-slate-400 italic font-sans border-b border-slate-200">
                     Tidak ada baris data yang ditemukan.
                   </td>
                 </tr>
@@ -1300,11 +1839,7 @@ export const DataMakro: React.FC = () => {
                           isEditing ? 'bg-[#fef3c7]' : isAssignedToMe ? 'bg-[#f0f9ff] group-hover/row:bg-[#e0f2fe]' : row._isSub ? 'bg-[#f8fafc] group-hover/row:bg-[#f1f5f9]' : 'bg-[#ffffff] group-hover/row:bg-[#f8fafc]'
                         }`}
                         style={{ left: '32px', width: '265px', minWidth: '265px', maxWidth: '265px', zIndex: 30 }}
-                        title={`Indikator: ${formatIndicatorName(row)}\nPenanggung Jawab: ${
-                          row.assigned_pegawai_names && row.assigned_pegawai_names.length > 0
-                            ? row.assigned_pegawai_names.join(', ')
-                            : 'Belum ada pegawai ditugaskan'
-                        }`}
+                        title={`Rumus: ${row.rumus?.trim() || '-'}\nDefinisi/Keterangan: ${row.definisi?.trim() || '-'}`}
                       >
                         {isEditing && userCanEditDefinitions ? (
                           <textarea ref={(el) => { nameInputRefs.current[row.id] = el; }} rows={2}
@@ -1339,36 +1874,89 @@ export const DataMakro: React.FC = () => {
                                 {formatIndicatorName(row)}
                               </span>
                             </div>
-                            {row.assigned_pegawai_names && row.assigned_pegawai_names.length > 0 && (
-                              <div
-                                className="flex items-center shrink-0 ml-auto mt-0.5"
-                                title={`Penanggung Jawab: ${row.assigned_pegawai_names.join(', ')}`}
-                              >
-                                <div className="flex items-center -space-x-3.5">
-                                  {row.assigned_pegawai_names.slice(0, 2).map((name, idx) => {
-                                    const isMe = Boolean(userProfilId && row.assigned_pegawai_ids?.[idx] === userProfilId);
-                                    return (
-                                      <span
-                                        key={`${row.id}-pic-${idx}`}
-                                        className={`w-[18px] h-[18px] rounded-full flex items-center justify-center text-[7.5px] font-black tracking-tighter shadow-2xs ${
-                                          isMe ? 'ring-2 ring-[var(--theme-color-1,#0097fe)] z-10' : 'ring-1.5 ring-white'
-                                        } ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
-                                      >
-                                        {getInitials(name)}
-                                      </span>
-                                    );
-                                  })}
+                            <div className="flex items-center gap-1.5 shrink-0 ml-auto mt-0.5">
+                              {(userCanEditDefinitions || userCanEditValues) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditMetaModal(row);
+                                  }}
+                                  className="p-0.5 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                                  title="Edit Indikator"
+                                >
+                                  <Edit2 size={11} />
+                                </button>
+                              )}
+                              {row.assigned_pegawai_names && row.assigned_pegawai_names.length > 0 && (
+                                <div
+                                  className="flex items-center"
+                                  title={`Penanggung Jawab: ${row.assigned_pegawai_names.join(', ')}`}
+                                >
+                                  <div className="flex items-center -space-x-3.5">
+                                    {row.assigned_pegawai_names.slice(0, 2).map((name, idx) => {
+                                      const isMe = Boolean(userProfilId && row.assigned_pegawai_ids?.[idx] === userProfilId);
+                                      return (
+                                        <span
+                                          key={`${row.id}-pic-${idx}`}
+                                          className={`w-[18px] h-[18px] rounded-full flex items-center justify-center text-[7.5px] font-black tracking-tighter shadow-2xs ${
+                                            isMe ? 'ring-2 ring-[var(--theme-color-1,#0097fe)] z-10' : 'ring-1.5 ring-white'
+                                          } ${AVATAR_PALETTE[idx % AVATAR_PALETTE.length]}`}
+                                        >
+                                          {getInitials(name)}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                  {row.assigned_pegawai_names.length > 2 && (
+                                    <span className="-ml-1 z-10 w-[18px] h-[18px] rounded-full bg-slate-100 text-slate-600 ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black shadow-2xs">
+                                      +{row.assigned_pegawai_names.length - 2}
+                                    </span>
+                                  )}
                                 </div>
-                                {row.assigned_pegawai_names.length > 2 && (
-                                  <span className="-ml-1 z-10 w-[18px] h-[18px] rounded-full bg-slate-100 text-slate-600 ring-1.5 ring-white flex items-center justify-center text-[7.5px] font-black shadow-2xs">
-                                    +{row.assigned_pegawai_names.length - 2}
-                                  </span>
-                                )}
-                              </div>
-                            )}
+                              )}
+                            </div>
                           </div>
                         )}
                       </td>
+
+                      {/* OPTIONAL EXPANDABLE COLUMN: RUMUS & DEFINISI */}
+                      {showRumusCol && (
+                        <td
+                          className="border-b border-r border-slate-300 px-2.5 py-1.5 font-sans text-[11px] bg-white group-hover/row:bg-[#f8fafc] align-top"
+                          style={{ width: '240px', minWidth: '240px', maxWidth: '240px' }}
+                        >
+                          {isEditing && userCanEditDefinitions ? (
+                            <div className="space-y-1.5">
+                              <textarea
+                                rows={2}
+                                placeholder="Rumus..."
+                                value={rowData.rumus || ''}
+                                onChange={(e) => handleDraftUpdate('rumus', e.target.value)}
+                                className="w-full p-1 bg-white border border-blue-400 rounded text-[11px] outline-none resize-none"
+                              />
+                              <textarea
+                                rows={2}
+                                placeholder="Definisi / Keterangan..."
+                                value={rowData.definisi || ''}
+                                onChange={(e) => handleDraftUpdate('definisi', e.target.value)}
+                                className="w-full p-1 bg-white border border-blue-400 rounded text-[11px] outline-none resize-none"
+                              />
+                            </div>
+                          ) : (
+                            <div className="space-y-1 leading-snug break-words">
+                              <div>
+                                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 mr-1">Rumus:</span>
+                                <span className="text-slate-700 font-medium">{row.rumus?.trim() || '-'}</span>
+                              </div>
+                              <div>
+                                <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 mr-1">Definisi:</span>
+                                <span className="text-slate-600">{row.definisi?.trim() || '-'}</span>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      )}
 
                       {/* 4. SATUAN */}
                       <td 
@@ -1592,9 +2180,9 @@ export const DataMakro: React.FC = () => {
                                   type="button"
                                   onClick={() => handleEditClick(row)}
                                   className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-all cursor-pointer"
-                                  title="Edit Baris Spreadsheet"
+                                  title="Update Nilai Data Makro"
                                 >
-                                  <Edit2 size={12} />
+                                  <ClipboardEdit size={12} />
                                 </button>
                               ) : (
                                 <Lock size={11} className="text-slate-300" />
@@ -1662,8 +2250,24 @@ export const DataMakro: React.FC = () => {
         tematiks={tematiks}
         pegawaiList={pegawaiList}
         indicators={data}
+        fieldHeights={fieldHeights}
+        onResizeField={handleResizeField}
         onClose={handleCloseAddModal}
         onSubmit={handleCreateMacro}
+      />
+
+      {/* Modal Edit Indikator Data Makro (Isolated state, Penanggung Jawab dikunci) */}
+      <EditMacroIndicatorModal
+        row={editModalRow}
+        isSubmitting={isUpdatingMacroMeta}
+        satuans={satuans}
+        tematiks={tematiks}
+        pegawaiList={pegawaiList}
+        indicators={data}
+        fieldHeights={fieldHeights}
+        onResizeField={handleResizeField}
+        onClose={handleCloseEditMetaModal}
+        onSubmit={handleUpdateMacroMeta}
       />
 
       {/* CSS Animation for 3-second glowing row highlight */}

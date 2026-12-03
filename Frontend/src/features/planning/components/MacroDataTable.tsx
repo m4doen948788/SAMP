@@ -447,8 +447,17 @@ export const MacroDataTable: React.FC = () => {
     }
   };
 
-  // Navigate directly to Menu Data Makro
-  const goToMenuDataMakro = () => {
+  // Navigate directly to Menu Data Makro (optionally focusing & highlighting a specific indicator row)
+  const goToMenuDataMakro = (focusId?: number) => {
+    if (focusId) {
+      try {
+        sessionStorage.setItem('data_makro_focus_id', String(focusId));
+      } catch {}
+    } else {
+      try {
+        sessionStorage.removeItem('data_makro_focus_id');
+      } catch {}
+    }
     window.dispatchEvent(new CustomEvent('navigate-page', { detail: { page: 'data-makro' } }));
   };
 
@@ -1359,7 +1368,7 @@ export const MacroDataTable: React.FC = () => {
         id={`macro-card-${cardId}`}
         onClick={() => {
           if (hasDraggedRef.current) return;
-          goToMenuDataMakro();
+          goToMenuDataMakro(ind.id);
         }}
         style={theme.cardStyle}
         className={`${isMobile ? 'rounded-[24px]' : 'rounded-2xl'} border p-3 sm:p-3.5 flex flex-col justify-between hover:shadow-md transition-all duration-300 cursor-pointer overflow-hidden group select-none relative ${
@@ -1454,7 +1463,7 @@ export const MacroDataTable: React.FC = () => {
       <div className="px-5 sm:px-6 py-3.5 border-b border-slate-100/80 bg-white rounded-t-2xl flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div 
-            onClick={goToMenuDataMakro}
+            onClick={() => goToMenuDataMakro()}
             className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-xs cursor-pointer hover:scale-105 transition-transform shrink-0"
             style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
             title="Buka Menu Data Makro"
@@ -1464,7 +1473,7 @@ export const MacroDataTable: React.FC = () => {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 
-                onClick={goToMenuDataMakro}
+                onClick={() => goToMenuDataMakro()}
                 className="text-xs sm:text-sm font-black text-slate-800 tracking-tight uppercase cursor-pointer hover:underline flex items-center gap-1.5 truncate"
                 title="Buka Menu Data Makro"
               >
@@ -2129,7 +2138,7 @@ export const MacroDataTable: React.FC = () => {
 
         <button 
           type="button" 
-          onClick={goToMenuDataMakro}
+          onClick={() => goToMenuDataMakro()}
           className="text-[10px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 group/btn transition-colors cursor-pointer shrink-0"
         >
           <span>Kelola di Menu Data Makro</span>

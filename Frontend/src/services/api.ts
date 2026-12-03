@@ -284,6 +284,8 @@ export const api = {
     saveUserChartSelection: (indicatorIds: number[]) => request('/data-makro/user-selection', 'POST', { indicator_ids: indicatorIds }),
     getUserCollapsed: () => request('/data-makro/user-collapsed'),
     saveUserCollapsed: (collapsedIds: number[]) => request('/data-makro/user-collapsed', 'POST', { collapsed_ids: collapsedIds }),
+    getUserFieldHeights: () => request('/data-makro/user-field-heights'),
+    saveUserFieldHeights: (heights: { rumus?: number; definisi?: number }) => request('/data-makro/user-field-heights', 'POST', heights),
   },
   aplikasiExternal: {
     getAll: () => request('/aplikasi-external'),

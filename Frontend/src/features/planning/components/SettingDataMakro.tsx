@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '@/src/services/api';
 import { 
@@ -20,6 +20,8 @@ interface MacroIndicator {
     kode: string;
     nama_data: string;
     singkatan?: string | null;
+    rumus?: string | null;
+    definisi?: string | null;
     tematik_id: number | null;
     tematik_ids?: number[];
     sumber_data: string | null;
@@ -85,6 +87,8 @@ const SettingDataMakro = () => {
     const [editForm, setEditForm] = useState({
         nama_data: '',
         singkatan: '',
+        rumus: '',
+        definisi: '',
         satuan_id: null as number | null,
         sumber_data: '',
         tematik_ids: [] as number[],
@@ -93,6 +97,89 @@ const SettingDataMakro = () => {
         parent_ids: [] as number[]
     });
     const [isSavingIndicator, setIsSavingIndicator] = useState(false);
+
+    // Persisted vertical heights for Rumus & Definisi textareas per user
+    const fieldHeightsStorageKey = useMemo(
+        () => (user?.id ? `data_makro_field_heights_${user.id}` : 'data_makro_field_heights_guest'),
+        [user?.id]
+    );
+    const [fieldHeights, setFieldHeights] = useState<{ rumus: number; definisi: number }>(() => {
+        try {
+            const key = user?.id ? `data_makro_field_heights_${user.id}` : 'data_makro_field_heights_guest';
+            const saved = localStorage.getItem(key);
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                return {
+                    rumus: typeof parsed?.rumus === 'number' ? parsed.rumus : 76,
+                    definisi: typeof parsed?.definisi === 'number' ? parsed.definisi : 96
+                };
+            }
+        } catch {}
+        return { rumus: 76, definisi: 96 };
+    });
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            if (!user?.id) return;
+            try {
+                const res = await api.dataMakro.getUserFieldHeights();
+                if (!cancelled && res && res.success && res.data) {
+                    const next = {
+                        rumus: typeof res.data.rumus === 'number' ? res.data.rumus : 76,
+                        definisi: typeof res.data.definisi === 'number' ? res.data.definisi : 96
+                    };
+                    setFieldHeights(next);
+                    try {
+                        localStorage.setItem(fieldHeightsStorageKey, JSON.stringify(next));
+                    } catch {}
+                }
+            } catch {}
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [user?.id, fieldHeightsStorageKey]);
+
+    const handleResizeField = useCallback(
+        (field: 'rumus' | 'definisi', rawHeight: number) => {
+            const clamped = Math.min(480, Math.max(60, Math.round(rawHeight)));
+            setFieldHeights(prev => {
+                if (prev[field] === clamped) return prev;
+                const next = { ...prev, [field]: clamped };
+                try {
+                    localStorage.setItem(fieldHeightsStorageKey, JSON.stringify(next));
+                } catch {}
+                if (user?.id) {
+                    api.dataMakro.saveUserFieldHeights(next).catch(() => {});
+                }
+                return next;
+            });
+        },
+        [fieldHeightsStorageKey, user?.id]
+    );
+
+    const rumusRef = useRef<HTMLTextAreaElement | null>(null);
+    const definisiRef = useRef<HTMLTextAreaElement | null>(null);
+
+    useEffect(() => {
+        if (!editingIndicator || typeof ResizeObserver === 'undefined') return;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const syncHeights = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                if (rumusRef.current) handleResizeField('rumus', rumusRef.current.offsetHeight);
+                if (definisiRef.current) handleResizeField('definisi', definisiRef.current.offsetHeight);
+            }, 250);
+        };
+        const obs = new ResizeObserver(syncHeights);
+        if (rumusRef.current) obs.observe(rumusRef.current);
+        if (definisiRef.current) obs.observe(definisiRef.current);
+        return () => {
+            obs.disconnect();
+            if (timer) clearTimeout(timer);
+        };
+    }, [editingIndicator, handleResizeField]);
 
     const fetchData = async () => {
         setLoading(true);
@@ -158,6 +245,8 @@ const SettingDataMakro = () => {
         setEditForm({
             nama_data: initialNama,
             singkatan: initialSingkatan,
+            rumus: item.rumus || '',
+            definisi: item.definisi || '',
             satuan_id: item.satuan_id,
             sumber_data: item.sumber_data || '',
             tematik_ids: item.tematik_ids || (item.tematik_id ? [item.tematik_id] : []),
@@ -177,6 +266,8 @@ const SettingDataMakro = () => {
                 api.dataMakro.update(editingIndicator.id, {
                     nama_data: editForm.nama_data,
                     singkatan: editForm.singkatan.trim() || null,
+                    rumus: editForm.rumus.trim() || null,
+                    definisi: editForm.definisi.trim() || null,
                     satuan_id: editForm.satuan_id ? Number(editForm.satuan_id) : null,
                     sumber_data: editForm.sumber_data,
                     tematik_ids: editForm.tematik_ids,
@@ -199,6 +290,8 @@ const SettingDataMakro = () => {
                     ...ind,
                     nama_data: editForm.nama_data,
                     singkatan: editForm.singkatan.trim() || null,
+                    rumus: editForm.rumus.trim() || null,
+                    definisi: editForm.definisi.trim() || null,
                     satuan_id: editForm.satuan_id ? Number(editForm.satuan_id) : null,
                     satuan_nama: updatedSatuanName || ind.satuan_nama,
                     sumber_data: editForm.sumber_data,
@@ -544,6 +637,18 @@ const SettingDataMakro = () => {
                                             />
                                         </div>
                                     </div>
+
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">Rumus</label>
+                                        <textarea
+                                            ref={rumusRef}
+                                            placeholder="Contoh: (Jumlah Penduduk Miskin / Total Penduduk) × 100%"
+                                            value={editForm.rumus}
+                                            onChange={(e) => setEditForm(prev => ({ ...prev, rumus: e.target.value }))}
+                                            style={{ height: `${fieldHeights.rumus}px`, minHeight: '64px', maxHeight: '420px' }}
+                                            className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-y"
+                                        />
+                                    </div>
                                 </div>
 
                                 {/* PANEL KANAN: Pemilihan Sub, Tagging, dan Penanggung Jawab */}
@@ -623,6 +728,18 @@ const SettingDataMakro = () => {
                                             keyField="id"
                                             displayField="nama_lengkap"
                                             multiple
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1.5">Definisi / Keterangan</label>
+                                        <textarea
+                                            ref={definisiRef}
+                                            placeholder="Jelaskan definisi operasional atau keterangan indikator..."
+                                            value={editForm.definisi}
+                                            onChange={(e) => setEditForm(prev => ({ ...prev, definisi: e.target.value }))}
+                                            style={{ height: `${fieldHeights.definisi}px`, minHeight: '72px', maxHeight: '420px' }}
+                                            className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-y"
                                         />
                                     </div>
                                 </div>

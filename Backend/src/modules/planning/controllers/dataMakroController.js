@@ -7,10 +7,18 @@ let singkatanAndParentsEnsured = false;
 async function ensureSingkatanAndParentsSchema() {
     if (singkatanAndParentsEnsured) return;
     try {
-        // 1. Ensure singkatan column on data_makro
+        // 1. Ensure singkatan, rumus, definisi columns on data_makro
         const [cols] = await pool.query("SHOW COLUMNS FROM data_makro LIKE 'singkatan'");
         if (cols.length === 0) {
             await pool.query("ALTER TABLE data_makro ADD COLUMN singkatan VARCHAR(100) NULL AFTER nama_data");
+        }
+        const [rumusCols] = await pool.query("SHOW COLUMNS FROM data_makro LIKE 'rumus'");
+        if (rumusCols.length === 0) {
+            await pool.query("ALTER TABLE data_makro ADD COLUMN rumus TEXT NULL AFTER singkatan");
+        }
+        const [defCols] = await pool.query("SHOW COLUMNS FROM data_makro LIKE 'definisi'");
+        if (defCols.length === 0) {
+            await pool.query("ALTER TABLE data_makro ADD COLUMN definisi TEXT NULL AFTER rumus");
         }
 
         // 2. Ensure data_makro_parents table (many-to-many parent-child)
@@ -383,7 +391,7 @@ const getWithNilai = async (req, res) => {
 const create = async (req, res) => {
     try {
         await ensureSingkatanAndParentsSchema();
-        const { nama_data, singkatan, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids } = req.body;
+        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids } = req.body;
         if (!nama_data) {
             return res.status(400).json({ success: false, message: 'Nama data wajib diisi' });
         }
@@ -395,8 +403,8 @@ const create = async (req, res) => {
         const firstParentId = effectiveParentIds[0] || null;
 
         const [result] = await pool.query(
-            'INSERT INTO data_makro (nama_data, singkatan, kode, tematik_id, sumber_data, satuan_id, urutan, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [nama_data, singkatan || null, kode || '', firstTematikId, sumber_data || '', satuan_id || null, urutan || 0, firstParentId]
+            'INSERT INTO data_makro (nama_data, singkatan, rumus, definisi, kode, tematik_id, sumber_data, satuan_id, urutan, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId, sumber_data || '', satuan_id || null, urutan || 0, firstParentId]
         );
         const newId = result.insertId;
 
@@ -420,7 +428,7 @@ const create = async (req, res) => {
 const update = async (req, res) => {
     try {
         await ensureSingkatanAndParentsSchema();
-        const { nama_data, singkatan, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids, sub_ids, is_active } = req.body;
+        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids, sub_ids, is_active } = req.body;
         const effectiveTematikIds = Array.isArray(tematik_ids) ? tematik_ids : (tematik_id ? [tematik_id] : (tematik_ids === null ? [] : undefined));
         const firstTematikId = effectiveTematikIds !== undefined ? (effectiveTematikIds[0] || null) : tematik_id;
 
@@ -430,8 +438,8 @@ const update = async (req, res) => {
         const firstParentId = effectiveParentIds !== undefined ? (effectiveParentIds[0] || null) : (parent_id || null);
 
         const [result] = await pool.query(
-            'UPDATE data_makro SET nama_data = ?, singkatan = ?, kode = ?, tematik_id = ?, sumber_data = ?, satuan_id = ?, urutan = ?, parent_id = ?, is_active = ? WHERE id = ?',
-            [nama_data, singkatan || null, kode || '', firstTematikId ?? null, sumber_data || '', satuan_id || null, urutan || 0, firstParentId, is_active ?? 1, req.params.id]
+            'UPDATE data_makro SET nama_data = ?, singkatan = ?, rumus = ?, definisi = ?, kode = ?, tematik_id = ?, sumber_data = ?, satuan_id = ?, urutan = ?, parent_id = ?, is_active = ? WHERE id = ?',
+            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId ?? null, sumber_data || '', satuan_id || null, urutan || 0, firstParentId, is_active ?? 1, req.params.id]
         );
         if (result.affectedRows === 0) {
             return res.status(404).json({ success: false, message: 'Data tidak ditemukan' });
@@ -898,6 +906,72 @@ const saveUserCollapsedIds = async (req, res) => {
     }
 };
 
+// 16. Get user preferred textarea heights for Rumus & Definisi (persisted in DB)
+const getUserFieldHeights = async (req, res) => {
+    try {
+        const currentUserId = req.user?.id || req.user?.userId || null;
+        if (!currentUserId) {
+            return res.json({ success: true, data: {} });
+        }
+        let rows = [];
+        try {
+            const [sRows] = await pool.query(
+                "SELECT setting_value FROM user_dashboard_settings WHERE user_id = ? AND setting_key = 'data_makro_field_heights'",
+                [currentUserId]
+            );
+            rows = sRows;
+        } catch (e) {
+            console.warn('[getUserFieldHeights] Note on table:', e.message);
+        }
+
+        let heights = {};
+        if (rows.length > 0 && rows[0].setting_value) {
+            try {
+                const parsed = JSON.parse(rows[0].setting_value);
+                if (parsed && typeof parsed === 'object') {
+                    heights = parsed;
+                }
+            } catch (e) {}
+        }
+        res.json({ success: true, data: heights });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// 17. Save user preferred textarea heights for Rumus & Definisi (persisted in DB)
+const saveUserFieldHeights = async (req, res) => {
+    try {
+        const currentUserId = req.user?.id || req.user?.userId || null;
+        if (!currentUserId) {
+            return res.status(401).json({ success: false, message: 'Unauthorized' });
+        }
+        const { rumus, definisi } = req.body || {};
+        const clamp = (v) => {
+            const n = Number(v);
+            if (Number.isNaN(n) || n <= 0) return undefined;
+            return Math.min(480, Math.max(60, Math.round(n)));
+        };
+
+        const payload = {};
+        const rH = clamp(rumus);
+        const dH = clamp(definisi);
+        if (rH !== undefined) payload.rumus = rH;
+        if (dH !== undefined) payload.definisi = dH;
+
+        await pool.query(
+            `INSERT INTO user_dashboard_settings (user_id, setting_key, setting_value)
+             VALUES (?, 'data_makro_field_heights', ?)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()`,
+            [currentUserId, JSON.stringify(payload)]
+        );
+
+        res.json({ success: true, data: payload });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
 module.exports = { 
     getAll, 
     getWithNilai, 
@@ -913,5 +987,7 @@ module.exports = {
     getUserChartSelection,
     saveUserChartSelection,
     getUserCollapsedIds,
-    saveUserCollapsedIds
+    saveUserCollapsedIds,
+    getUserFieldHeights,
+    saveUserFieldHeights
 };

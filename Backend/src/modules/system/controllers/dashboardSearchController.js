@@ -77,15 +77,15 @@ const dashboardSearchController = {
 
                 // 3. Data Makro
                 safeQuery(
-                    `SELECT dm.id, dm.kode, dm.nama_data, dm.sumber_data, s.satuan AS satuan_nama, t.nama AS tematik_nama
+                    `SELECT dm.id, dm.kode, dm.nama_data, dm.singkatan, dm.sumber_data, s.satuan AS satuan_nama, t.nama AS tematik_nama
                      FROM data_makro dm
                      LEFT JOIN master_satuan s ON dm.satuan_id = s.id
                      LEFT JOIN master_tematik t ON dm.tematik_id = t.id
                      WHERE dm.is_active = 1
-                       AND (dm.nama_data LIKE ? OR dm.kode LIKE ? OR dm.sumber_data LIKE ? OR t.nama LIKE ?)
+                       AND (dm.nama_data LIKE ? OR dm.singkatan LIKE ? OR dm.kode LIKE ? OR dm.sumber_data LIKE ? OR t.nama LIKE ?)
                      ORDER BY dm.urutan ASC, dm.id ASC
                      LIMIT 8`,
-                    [like, like, like, like]
+                    [like, like, like, like, like]
                 ),
 
                 // 4. Notulen / Catatan
