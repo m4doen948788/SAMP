@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import ErrorBoundary from './features/common/components/ErrorBoundary';
 import { getSkpAlertsForUser, getDetailedStaffTunggakan } from './services/skpHelpers';
 
@@ -17,6 +17,7 @@ const QuickAccessPage = lazy(() => import('./features/system/components/QuickAcc
 const QuickAccessDashboardCard = lazy(() => import('./features/system/components/QuickAccessDashboardCard'));
 const QuickAccessPersonalDashboardCard = lazy(() => import('./features/system/components/QuickAccessPersonalDashboardCard'));
 const UnifiedQuickAccessCard = lazy(() => import('./features/system/components/UnifiedQuickAccessCard'));
+import { DashboardSearchSection, TopBarSearchInput } from './features/system/components/DashboardSearchSection';
 const MasterTipeLink = lazy(() => import('./features/system/components/MasterTipeLink'));
 const KelolaMenu = lazy(() => import('./features/system/components/KelolaMenu'));
 const MasterBidangUrusan = lazy(() => import('./features/planning/components/MasterBidangUrusan'));
@@ -105,6 +106,16 @@ export default function App() {
     window.history.pushState({}, '', url);
   }, [currentPage]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [dashboardSearchQuery, setDashboardSearchQuery] = useState('');
+  const [isDashboardSearching, setIsDashboardSearching] = useState(false);
+  const [isDashboardSearchLoading, setIsDashboardSearchLoading] = useState(false);
+
+  const handleTopBarSearchChange = useCallback((val: string) => {
+    setDashboardSearchQuery(val);
+    if (val.trim().length >= 2) {
+      setCurrentPage(prev => (prev !== 'dashboard' ? 'dashboard' : prev));
+    }
+  }, []);
   const [navTematikId, setNavTematikId] = useState<number | undefined>(() => {
     const idParam = params.get('tematik_id') || params.get('id');
     return idParam ? Number(idParam) : undefined;
@@ -479,45 +490,58 @@ export default function App() {
       case 'dashboard':
         return renderModule(
           <>
-            {/* Header - Desktop stats */}
-            <div className="flex justify-center sm:justify-start mb-6">
-              <div 
-                onClick={() => setCurrentPage('manajemen-pegawai')}
-                className="w-full sm:w-auto bg-white rounded-2xl p-3.5 px-4 flex items-center gap-3.5 shadow-sm border border-slate-100 hover:border-ppm-slate-light/40 hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 cursor-pointer select-none group"
-              >
-                <div className="w-9 h-9 bg-ppm-slate-light/10 rounded-xl flex items-center justify-center text-ppm-slate-light shrink-0 group-hover:bg-ppm-slate-light group-hover:text-white transition-all duration-300">
-                  <Users size={16} strokeWidth={2.5} />
-                </div>
-                <div>
-                  <div className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest mb-0.5 group-hover:text-ppm-slate-light transition-colors">Total Personil</div>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-black text-slate-800 tabular-nums">
-                      {totalPersonil !== null ? totalPersonil : '...'}
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-500">
-                      Pegawai {user?.bidang_singkatan || 'Instansi'}
-                    </span>
+            {/* Global Search Results & Category Containers */}
+            <DashboardSearchSection
+              query={dashboardSearchQuery}
+              onNavigate={(page) => {
+                setDashboardSearchQuery('');
+                setCurrentPage(page);
+              }}
+              onSearchActiveChange={setIsDashboardSearching}
+              onLoadingChange={setIsDashboardSearchLoading}
+            />
+
+            <div className={isDashboardSearching ? 'hidden' : ''}>
+              {/* Header - Desktop stats */}
+                <div className="flex justify-center sm:justify-start mb-6">
+                  <div 
+                    onClick={() => setCurrentPage('manajemen-pegawai')}
+                    className="w-full sm:w-auto bg-white rounded-2xl p-3.5 px-4 flex items-center gap-3.5 shadow-sm border border-slate-100 hover:border-ppm-slate-light/40 hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 cursor-pointer select-none group"
+                  >
+                    <div className="w-9 h-9 bg-ppm-slate-light/10 rounded-xl flex items-center justify-center text-ppm-slate-light shrink-0 group-hover:bg-ppm-slate-light group-hover:text-white transition-all duration-300">
+                      <Users size={16} strokeWidth={2.5} />
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest mb-0.5 group-hover:text-ppm-slate-light transition-colors">Total Personil</div>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-lg font-black text-slate-800 tabular-nums">
+                          {totalPersonil !== null ? totalPersonil : '...'}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500">
+                          Pegawai {user?.bidang_singkatan || 'Instansi'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-12 gap-6 mb-6">
-              <div className="col-span-12 lg:col-span-7">
-                <MacroDataTable />
-              </div>
-              <div className="col-span-12 lg:col-span-5">
-                <RecentNotesTable />
-              </div>
-            </div>
+                <div className="grid grid-cols-12 gap-6 mb-6">
+                  <div className="col-span-12 lg:col-span-7">
+                    <MacroDataTable />
+                  </div>
+                  <div className="col-span-12 lg:col-span-5">
+                    <RecentNotesTable />
+                  </div>
+                </div>
 
-            {/* Middle Section: Unified Quick Access & Work Links Directory */}
-            <div className="grid grid-cols-12 gap-6 mb-6">
-              <div className="col-span-12 lg:col-span-5">
-                <UnifiedQuickAccessCard />
-              </div>
-              <div className="col-span-12 lg:col-span-7">
-                <WorkLinksTable />
+              {/* Middle Section: Unified Quick Access & Work Links Directory */}
+              <div className="grid grid-cols-12 gap-6 mb-6">
+                <div className="col-span-12 lg:col-span-5">
+                  <UnifiedQuickAccessCard />
+                </div>
+                <div className="col-span-12 lg:col-span-7">
+                  <WorkLinksTable />
+                </div>
               </div>
             </div>
           </>
@@ -669,17 +693,17 @@ export default function App() {
             {/* Siluet garis melengkung huruf b khas Bapperida di header */}
             <BapperidaCurvesHeader className="opacity-35" />
 
-            <div className="flex items-center gap-2.5 relative z-10">
+            <div className="flex items-center gap-2.5 flex-1 min-w-0 relative z-10 mr-2 sm:mr-4">
               {/* Brand logo Bapperida huruf 'b' di mobile/PWA */}
               <div 
-                className="lg:hidden flex items-center gap-2 select-none cursor-pointer active:scale-95 transition-all"
+                className="lg:hidden flex items-center gap-2 select-none cursor-pointer active:scale-95 transition-all shrink-0"
                 onClick={() => {
                   setCurrentPage('dashboard');
                 }}
                 title="Kembali ke Beranda"
               >
                 <BapperidaSymbol size={26} />
-                <div className="flex flex-col">
+                <div className="hidden sm:flex flex-col">
                   <span className="font-black text-xs tracking-tight text-slate-800 leading-none">
                     BAPPERIDA
                   </span>
@@ -688,6 +712,13 @@ export default function App() {
                   </span>
                 </div>
               </div>
+
+              {/* Global Search Field di Top Bar (Paling Kiri pada Desktop) */}
+              <TopBarSearchInput
+                value={dashboardSearchQuery}
+                onSearch={handleTopBarSearchChange}
+                isLoading={isDashboardSearchLoading}
+              />
             </div>
 
             <div className="flex items-center gap-2 sm:gap-4 relative z-10">

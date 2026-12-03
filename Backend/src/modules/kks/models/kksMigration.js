@@ -92,7 +92,10 @@ async function ensureKksTables() {
           indikator_id INT NOT NULL,
           instansi_id INT NOT NULL,
           skor_mandiri INT NULL,
+          skor_provinsi INT NULL,
+          skor_nasional INT NULL,
           catatan_opd TEXT NULL,
+          catatan TEXT NULL,
           status_pengisian ENUM('belum_diisi', 'draft', 'siap_verifikasi') DEFAULT 'belum_diisi',
           submitted_at DATETIME NULL,
           user_id_pengisi INT NULL,
@@ -145,6 +148,18 @@ async function ensureKksTables() {
       `);
 
       console.log('✅ [KKS Auto-Migration] Seluruh tabel KKS berhasil dibuat.');
+    }
+
+    // Pastikan kolom skor_provinsi, skor_nasional, dan catatan ada di tabel kks_penilaian_mandiri
+    try {
+      await pool.query(`
+        ALTER TABLE kks_penilaian_mandiri 
+          ADD COLUMN IF NOT EXISTS skor_provinsi INT NULL AFTER skor_mandiri,
+          ADD COLUMN IF NOT EXISTS skor_nasional INT NULL AFTER skor_provinsi,
+          ADD COLUMN IF NOT EXISTS catatan TEXT NULL AFTER catatan_opd
+      `);
+    } catch (colErr) {
+      console.warn('⚠️ [KKS Auto-Migration] Info kolom penilaian mandiri:', colErr.message);
     }
 
     // 2. Cek apakah ada data kks_periode 2026

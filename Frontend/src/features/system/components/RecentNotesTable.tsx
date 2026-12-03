@@ -212,7 +212,7 @@ const RecentNotesTable = () => {
         return () => { isMounted = false; };
     }, [scope, userBidangId]);
 
-    const handleOpenDetail = async (kegiatan: KegiatanItem) => {
+    const handleOpenDetail = async (kegiatan: Pick<KegiatanItem, 'id'>) => {
         setFetchingDetailId(kegiatan.id);
         try {
             const [resDetail] = await Promise.all([
@@ -231,6 +231,57 @@ const RecentNotesTable = () => {
             setFetchingDetailId(null);
         }
     };
+
+    useEffect(() => {
+        const handleExternalOpen = async (e: Event) => {
+            const detail = (e as CustomEvent<{ id?: number; sumber?: string; item?: any }>).detail;
+            if (!detail) return;
+
+            if (detail.sumber === 'Draft' && detail.item?.kegiatan_manajemen_id) {
+                handleOpenDetail({ id: Number(detail.item.kegiatan_manajemen_id) });
+                return;
+            }
+
+            if ((detail.sumber === 'Logbook' || detail.sumber === 'Draft') && detail.item) {
+                const item = detail.item;
+                await loadDetailOptionsLazy();
+                setSelectedActivity({
+                    id: item.id,
+                    nama_kegiatan: item.nama_kegiatan || item.keterangan || 'Kegiatan',
+                    tanggal: item.tanggal,
+                    tanggal_akhir: item.tanggal_akhir || item.tanggal,
+                    sesi: item.sesi || '-',
+                    jenis_kegiatan_nama:
+                        detail.sumber === 'Draft'
+                            ? item.jenis_kegiatan_nama || 'Draft Jadwal'
+                            : item.tipe_kegiatan
+                            ? `Logbook (${item.tipe_kegiatan})`
+                            : 'Logbook Pegawai',
+                    instansi_penyelenggara: item.nama_lengkap || (detail.sumber === 'Draft' ? 'Draft Jadwal' : 'Logbook Pegawai'),
+                    keterangan: item.keterangan || '',
+                    petugas_ids:
+                        detail.sumber === 'Logbook'
+                            ? item.profil_pegawai_id
+                                ? String(item.profil_pegawai_id)
+                                : ''
+                            : item.petugas_ids || '',
+                    bidang_ids: item.bidang_ids || '',
+                    tematik_ids: item.tematik_ids || '',
+                    urusan_ids: item.urusan_ids || '',
+                    dokumen: [],
+                    edit_history: [],
+                    _isNonAgenda: true
+                });
+                return;
+            }
+
+            if (detail.id) {
+                handleOpenDetail({ id: detail.id });
+            }
+        };
+        window.addEventListener('open-kegiatan-detail', handleExternalOpen);
+        return () => window.removeEventListener('open-kegiatan-detail', handleExternalOpen);
+    }, []);
 
     const resolvedData = useMemo(() => {
         if (!selectedActivity) return null;
@@ -1019,13 +1070,15 @@ const RecentNotesTable = () => {
 
                              {/* Footer */}
                              <div className="p-6 bg-white border-t border-slate-100 flex justify-end items-center gap-3 shrink-0">
-                                 <button
-                                     onClick={() => setIsEditModalOpen(true)}
-                                     className="px-5 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200/60 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2"
-                                 >
-                                     <FileEdit size={14} />
-                                     <span>Edit / Upload Dokumen</span>
-                                 </button>
+                                 {!selectedActivity._isNonAgenda && (
+                                     <button
+                                         onClick={() => setIsEditModalOpen(true)}
+                                         className="px-5 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border border-blue-200/60 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2"
+                                     >
+                                         <FileEdit size={14} />
+                                         <span>Edit / Upload Dokumen</span>
+                                     </button>
+                                 )}
                                  <button
                                      onClick={() => setSelectedActivity(null)}
                                      className="px-6 py-2.5 bg-ppm-slate-light hover:brightness-95 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shadow-sm cursor-pointer"

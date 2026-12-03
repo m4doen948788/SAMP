@@ -34,6 +34,7 @@ const nayaxaRoutes = require('../../modules/ai/routes/nayaxaRoutes');
 const qrRoutes = require('../../modules/system/routes/qrRoutes');
 const convertRoutes = require('../../modules/system/routes/convertRoutes');
 const todoRoutes = require('../../modules/system/routes/todoRoutes');
+const dashboardSearchRoutes = require('../../modules/system/routes/dashboardSearchRoutes');
 
 
 // Public
@@ -55,6 +56,7 @@ app.use('/api/pengaturan', pengaturanRoutes);
 app.use('/api/app-settings', appSettingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/nayaxa', nayaxaRoutes);
+app.use('/api/dashboard', dashboardSearchRoutes);
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n⚙️ System & AI Service is running on port ${PORT}`);

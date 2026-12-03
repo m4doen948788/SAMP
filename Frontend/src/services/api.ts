@@ -802,6 +802,9 @@ export const api = {
     saveSkpMonthlyConfigByButir: (data: { butir_skp: string; bidang_id?: number; tahun?: number; months: any[] }) => request('/skp/sub-kegiatan/by-butir/config', 'POST', data),
     getBidangSkpMonthlyConfigs: (bidangId?: number, instansiId?: number, tahun = 2026) => request(`/skp/monthly-configs?tahun=${tahun}${bidangId ? `&bidang_id=${bidangId}` : ''}${instansiId ? `&instansi_id=${instansiId}` : ''}`),
   },
+  dashboard: {
+    search: (q: string) => request(`/dashboard/search?q=${encodeURIComponent(q)}`),
+  },
   rpjpd: {
     getVisi: () => request('/rpjpd/visi'),
     saveVisi: (data: any) => request('/rpjpd/visi', 'POST', data),

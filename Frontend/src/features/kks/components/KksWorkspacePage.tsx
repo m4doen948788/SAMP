@@ -17,19 +17,47 @@ import { DocumentViewerModal } from '../../../components/modals/DocumentViewerMo
 interface Props {
   selectedTahun: number;
   initialTatananId?: number | null;
+  onTatananChange?: (tatananId: number | null) => void;
 }
 
-export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatananId }) => {
+export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatananId, onTatananChange }) => {
   const { user, isAuthenticated } = useAuth();
   const [tatananList, setTatananList] = useState<KksTatanan[]>([]);
-  const [activeTatananId, setActiveTatananId] = useState<number | null>(
-    initialTatananId !== undefined && initialTatananId !== null ? initialTatananId : null
-  );
+
+  // Baca tatanan terakhir dari props, URL params, atau localStorage agar tidak ter-reset saat refresh
+  const getInitialTatananId = (): number | null => {
+    if (initialTatananId !== undefined && initialTatananId !== null) return initialTatananId;
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const urlTat = p.get('tatanan');
+      if (urlTat === 'all') return null;
+      if (urlTat && !isNaN(Number(urlTat))) return Number(urlTat);
+      const saved = localStorage.getItem('kks_active_tatanan_id');
+      if (saved === 'all') return null;
+      if (saved && !isNaN(Number(saved))) return Number(saved);
+    }
+    return null;
+  };
+
+  const [activeTatananId, setActiveTatananId] = useState<number | null>(getInitialTatananId);
   const [indicators, setIndicators] = useState<KksIndikator[]>([]);
   const [instansiList, setInstansiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [filterStatus, setFilterStatusState] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('kks_filter_status');
+      if (saved && ['all', 'belum', 'diisi'].includes(saved)) {
+        return saved;
+      }
+    }
+    return 'all';
+  });
+
+  const setFilterStatus = (status: string) => {
+    setFilterStatusState(status);
+    localStorage.setItem('kks_filter_status', status);
+  };
   const [onlyMyOpd, setOnlyMyOpd] = useState(false);
 
   // Penilaian KKS 2 tahunan: Dokumen yang dievaluasi (2025 & 2026 untuk periode 2027)
@@ -66,7 +94,12 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
   // Document Viewer preview modal state
   const [viewingDoc, setViewingDoc] = useState<{ url: string; name: string } | null>(null);
 
-  // Verifikasi modal state (untuk Bapperida / Superadmin)
+  // Modal Catatan State (Menggantikan Status & Verifikasi)
+  const [activeIndForCatatan, setActiveIndForCatatan] = useState<KksIndikator | null>(null);
+  const [catatanText, setCatatanText] = useState<string>('');
+  const [isSavingCatatan, setIsSavingCatatan] = useState(false);
+
+  // Verifikasi modal state (opsional untuk Bapperida)
   const [activeIndForVerif, setActiveIndForVerif] = useState<KksIndikator | null>(null);
   const [verifSkor, setVerifSkor] = useState<number>(100);
   const [verifStatus, setVerifStatus] = useState<string>('disetujui');
@@ -82,6 +115,26 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
   };
 
   const isBapperida = user?.tipe_user_id === 1 || user?.instansi_id === 2;
+
+  // Cek hak akses ke dinas pengampu atau crosscutting dinas terkait:
+  // "hak akses catatan adalah semua user di dinasnya"
+  const checkUserCanAccessDinas = (ind: KksIndikator) => {
+    if (!isAuthenticated || !user) return false;
+    // Superadmin dan Bapperida (Tim Pembina KKS) selalu memiliki akses
+    if (isBapperida) return true;
+    // Semua user di dinas pengampu indikator ini
+    if (user.instansi_id && ind.instansi_pengampu_id && Number(user.instansi_id) === Number(ind.instansi_pengampu_id)) {
+      return true;
+    }
+    // Semua user di dinas terkait / crosscutting
+    if (user.instansi_id && ind.crosscutting_instansi_ids) {
+      const crossIds = ind.crosscutting_instansi_ids.split(',').map(s => Number(s.trim())).filter(n => !isNaN(n));
+      if (crossIds.includes(Number(user.instansi_id))) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   // Helper untuk mendapatkan daftar nama OPD crosscutting
   const getCrosscuttingNames = (idsStr?: string | null) => {
@@ -116,13 +169,23 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         if (res.success && res.data && res.data.length > 0) {
           setTatananList(res.data);
           
-          let targetId = res.data[0].id;
+          // Jika activeTatananId null (Semua Tatanan), biarkan tetap null
+          if (activeTatananId === null) {
+            return;
+          }
+
+          let targetId = activeTatananId || res.data[0].id;
           if (initialTatananId !== undefined && initialTatananId !== null) {
             const match = res.data.find((t: KksTatanan) => t.id === initialTatananId || t.nomor_tatanan === initialTatananId);
             if (match) {
               targetId = match.id;
             } else {
               targetId = initialTatananId;
+            }
+          } else if (activeTatananId !== null) {
+            const match = res.data.find((t: KksTatanan) => t.id === activeTatananId || t.nomor_tatanan === activeTatananId);
+            if (match) {
+              targetId = match.id;
             }
           }
           setActiveTatananId(targetId);
@@ -145,6 +208,18 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       }
     }
   }, [initialTatananId, tatananList]);
+
+  const handleSelectTatanan = (id: number | null) => {
+    setActiveTatananId(id);
+    if (id === null) {
+      localStorage.setItem('kks_active_tatanan_id', 'all');
+    } else {
+      localStorage.setItem('kks_active_tatanan_id', String(id));
+    }
+    if (onTatananChange) {
+      onTatananChange(id);
+    }
+  };
 
   // 3. Load Indicators
   const fetchIndicators = async () => {
@@ -174,7 +249,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
   // Lock body scroll when any modal is open to prevent background scrolling (scroll chaining)
   useEffect(() => {
-    const isAnyModalOpen = Boolean(infoIndikator || isEditingIndikator || activeIndForUpload || activeIndForVerif);
+    const isAnyModalOpen = Boolean(infoIndikator || isEditingIndikator || activeIndForUpload || activeIndForVerif || activeIndForCatatan);
     if (isAnyModalOpen) {
       const originalOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -182,12 +257,16 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         document.body.style.overflow = originalOverflow;
       };
     }
-  }, [infoIndikator, isEditingIndikator, activeIndForUpload, activeIndForVerif]);
+  }, [infoIndikator, isEditingIndikator, activeIndForUpload, activeIndForVerif, activeIndForCatatan]);
 
-  // 4. Handle Skor Mandiri Change
-  const handleSaveSkor = async (ind: KksIndikator, skor: number) => {
+  // 4a. Handle Skor Provinsi Change
+  const handleSaveSkorProvinsi = async (ind: KksIndikator, skor: number | null) => {
     if (!isAuthenticated) {
       showToast('error', 'Silakan login terlebih dahulu untuk mengisi penilaian');
+      return;
+    }
+    if (!checkUserCanAccessDinas(ind)) {
+      showToast('error', `Hak akses hanya untuk dinas ${ind.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
       return;
     }
 
@@ -195,19 +274,105 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       const res = await kksApi.savePenilaian({
         tahun: selectedTahun,
         indikator_id: ind.id,
-        skor_mandiri: skor,
+        skor_provinsi: skor,
         instansi_id: ind.instansi_pengampu_id || user?.instansi_id || 2,
-        catatan_opd: ind.catatan_opd || ''
       });
 
       if (res.success) {
-        showToast('success', `Skor ${skor} berhasil disimpan untuk indikator ${ind.nomor_indikator}`);
-        fetchIndicators();
+        showToast('success', `Skor Provinsi ${skor !== null ? skor : '-'} tersimpan (${ind.nomor_indikator})`);
+        setIndicators(prev => prev.map(item => item.id === ind.id ? {
+          ...item,
+          skor_provinsi: skor,
+          penilaian_id: res.data?.penilaian_id || item.penilaian_id
+        } : item));
       } else {
-        showToast('error', res.message || 'Gagal menyimpan skor');
+        showToast('error', res.message || 'Gagal menyimpan skor provinsi');
       }
     } catch (err) {
-      showToast('error', 'Terjadi kesalahan saat menyimpan penilaian');
+      showToast('error', 'Terjadi kesalahan saat menyimpan skor provinsi');
+    }
+  };
+
+  // 4b. Handle Skor Nasional Change
+  const handleSaveSkorNasional = async (ind: KksIndikator, skor: number | null) => {
+    if (!isAuthenticated) {
+      showToast('error', 'Silakan login terlebih dahulu untuk mengisi penilaian');
+      return;
+    }
+    if (!checkUserCanAccessDinas(ind)) {
+      showToast('error', `Hak akses hanya untuk dinas ${ind.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
+      return;
+    }
+
+    try {
+      const res = await kksApi.savePenilaian({
+        tahun: selectedTahun,
+        indikator_id: ind.id,
+        skor_nasional: skor,
+        instansi_id: ind.instansi_pengampu_id || user?.instansi_id || 2,
+      });
+
+      if (res.success) {
+        showToast('success', `Skor Nasional ${skor !== null ? skor : '-'} tersimpan (${ind.nomor_indikator})`);
+        setIndicators(prev => prev.map(item => item.id === ind.id ? {
+          ...item,
+          skor_nasional: skor,
+          penilaian_id: res.data?.penilaian_id || item.penilaian_id
+        } : item));
+      } else {
+        showToast('error', res.message || 'Gagal menyimpan skor nasional');
+      }
+    } catch (err) {
+      showToast('error', 'Terjadi kesalahan saat menyimpan skor nasional');
+    }
+  };
+
+  // 4c. Handle Buka Modal Catatan
+  const handleOpenCatatanModal = (ind: KksIndikator) => {
+    setActiveIndForCatatan(ind);
+    setCatatanText(ind.catatan || ind.catatan_opd || '');
+  };
+
+  // 4d. Handle Simpan Catatan Dinas
+  const handleSaveCatatan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeIndForCatatan) return;
+
+    if (!isAuthenticated) {
+      showToast('error', 'Silakan login terlebih dahulu untuk mengisi catatan');
+      return;
+    }
+    if (!checkUserCanAccessDinas(activeIndForCatatan)) {
+      showToast('error', `Hak akses catatan hanya untuk dinas ${activeIndForCatatan.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
+      return;
+    }
+
+    setIsSavingCatatan(true);
+    try {
+      const res = await kksApi.savePenilaian({
+        tahun: selectedTahun,
+        indikator_id: activeIndForCatatan.id,
+        catatan: catatanText,
+        catatan_opd: catatanText,
+        instansi_id: activeIndForCatatan.instansi_pengampu_id || user?.instansi_id || 2,
+      });
+
+      if (res.success) {
+        showToast('success', `Catatan indikator ${activeIndForCatatan.nomor_indikator} berhasil disimpan`);
+        setIndicators(prev => prev.map(item => item.id === activeIndForCatatan.id ? {
+          ...item,
+          catatan: catatanText,
+          catatan_opd: catatanText,
+          penilaian_id: res.data?.penilaian_id || item.penilaian_id
+        } : item));
+        setActiveIndForCatatan(null);
+      } else {
+        showToast('error', res.message || 'Gagal menyimpan catatan');
+      }
+    } catch (err) {
+      showToast('error', 'Terjadi kesalahan saat menyimpan catatan');
+    } finally {
+      setIsSavingCatatan(false);
     }
   };
 
@@ -312,7 +477,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         const initRes = await kksApi.savePenilaian({
           tahun: selectedTahun,
           indikator_id: activeIndForUpload.id,
-          skor_mandiri: activeIndForUpload.skor_mandiri !== null && activeIndForUpload.skor_mandiri !== undefined ? activeIndForUpload.skor_mandiri : 100,
+          skor_provinsi: activeIndForUpload.skor_provinsi !== null && activeIndForUpload.skor_provinsi !== undefined ? activeIndForUpload.skor_provinsi : null,
+          skor_nasional: activeIndForUpload.skor_nasional !== null && activeIndForUpload.skor_nasional !== undefined ? activeIndForUpload.skor_nasional : null,
           instansi_id: activeIndForUpload.instansi_pengampu_id || user?.instansi_id || 2,
         });
         if (initRes.success && initRes.data) {
@@ -380,7 +546,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         const initRes = await kksApi.savePenilaian({
           tahun: selectedTahun,
           indikator_id: indicator.id,
-          skor_mandiri: indicator.skor_mandiri !== null && indicator.skor_mandiri !== undefined ? indicator.skor_mandiri : 100,
+          skor_provinsi: indicator.skor_provinsi !== null && indicator.skor_provinsi !== undefined ? indicator.skor_provinsi : null,
+          skor_nasional: indicator.skor_nasional !== null && indicator.skor_nasional !== undefined ? indicator.skor_nasional : null,
           instansi_id: indicator.instansi_pengampu_id || user?.instansi_id || 2,
         });
         if (initRes.success && initRes.data) {
@@ -455,10 +622,10 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
   // Filter local by status
   const filteredIndicators = indicators.filter(ind => {
-    if (filterStatus === 'belum') return ind.skor_mandiri === null || ind.skor_mandiri === undefined;
-    if (filterStatus === 'diisi') return ind.skor_mandiri !== null && ind.skor_mandiri !== undefined;
-    if (filterStatus === 'disetujui') return ind.status_verifikasi === 'disetujui';
-    if (filterStatus === 'revisi') return ind.status_verifikasi === 'perlu_perbaikan';
+    const hasAnyScore = (ind.skor_provinsi !== null && ind.skor_provinsi !== undefined) ||
+                        (ind.skor_nasional !== null && ind.skor_nasional !== undefined);
+    if (filterStatus === 'belum') return !hasAnyScore;
+    if (filterStatus === 'diisi') return hasAnyScore;
     return true;
   });
 
@@ -487,8 +654,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-xs">
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           <button
-            onClick={() => setActiveTatananId(null)}
-            className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all ${
+            onClick={() => handleSelectTatanan(null)}
+            className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all cursor-pointer ${
               activeTatananId === null
                 ? 'bg-slate-900 text-white shadow-md'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -500,8 +667,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
           {tatananList.map((t) => (
             <button
               key={t.id}
-              onClick={() => setActiveTatananId(t.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all flex items-center gap-1.5 ${
+              onClick={() => handleSelectTatanan(t.id)}
+              className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTatananId === t.id
                   ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -542,8 +709,6 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
             <option value="all">Semua Status</option>
             <option value="belum">Belum Diisi</option>
             <option value="diisi">Sudah Diisi</option>
-            <option value="disetujui">Verifikasi Disetujui</option>
-            <option value="revisi">Perlu Revisi</option>
           </select>
         </div>
 
@@ -574,32 +739,46 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       ) : (
         <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full table-fixed text-left border-collapse min-w-[1100px]">
+              <colgroup>
+                <col className="w-14" />
+                <col className="w-[300px]" />
+                <col className="w-28" />
+                <col className="w-28" />
+                <col className="w-56" />
+                <col className="w-56" />
+                <col className="w-64" />
+              </colgroup>
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-black text-slate-500 uppercase tracking-wider">
-                  <th className="py-3.5 px-4 w-12 text-center">No</th>
-                  <th className="py-3.5 px-4 min-w-[260px]">Indikator Penilaian & Pengampu</th>
-                  <th className="py-3.5 px-4 w-36 text-center">Skor Mandiri</th>
-                  <th className="py-3.5 px-4 min-w-[220px] bg-emerald-50/30 border-l border-r border-slate-200/70">
+                  <th className="py-3.5 px-2 w-14 text-center">No</th>
+                  <th className="py-3.5 px-4 w-[300px]">Indikator Penilaian & Pengampu</th>
+                  <th className="py-3.5 px-2 w-28 text-center bg-blue-50/40 border-l border-r border-slate-200/70">
+                    <span className="text-blue-900 block truncate" title="Skor Provinsi">Skor Provinsi</span>
+                  </th>
+                  <th className="py-3.5 px-2 w-28 text-center bg-indigo-50/40 border-r border-slate-200/70">
+                    <span className="text-indigo-900 block truncate" title="Skor Nasional">Skor Nasional</span>
+                  </th>
+                  <th className="py-3.5 px-3 w-56 bg-emerald-50/30 border-r border-slate-200/70">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-emerald-900">Dokumen {docYears[0]}</span>
-                      <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/70 px-1.5 py-0.5 rounded">PDF/Link</span>
+                      <span className="text-emerald-900 truncate" title={`Dokumen ${docYears[0]}`}>Dokumen {docYears[0]}</span>
+                      <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100/70 px-1 py-0.5 rounded shrink-0">PDF/Link</span>
                     </div>
                   </th>
-                  <th className="py-3.5 px-4 min-w-[220px] bg-teal-50/30 border-r border-slate-200/70">
+                  <th className="py-3.5 px-3 w-56 bg-teal-50/30 border-r border-slate-200/70">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-teal-900">Dokumen {docYears[1]}</span>
-                      <span className="text-[10px] font-bold text-teal-600 bg-teal-100/70 px-1.5 py-0.5 rounded">PDF/Link</span>
+                      <span className="text-teal-900 truncate" title={`Dokumen ${docYears[1]}`}>Dokumen {docYears[1]}</span>
+                      <span className="text-[10px] font-bold text-teal-600 bg-teal-100/70 px-1 py-0.5 rounded shrink-0">PDF/Link</span>
                     </div>
                   </th>
-                  <th className="py-3.5 px-4 w-44 text-center">Status & Verifikasi</th>
+                  <th className="py-3.5 px-4 w-64 text-center">Catatan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {filteredIndicators.map((ind) => {
-                  const hasScore = ind.skor_mandiri !== null && ind.skor_mandiri !== undefined;
-                  const isVerified = ind.status_verifikasi === 'disetujui';
-                  const isRevision = ind.status_verifikasi === 'perlu_perbaikan';
+                  const canAccess = checkUserCanAccessDinas(ind);
+                  const hasSkorProv = ind.skor_provinsi !== null && ind.skor_provinsi !== undefined;
+                  const hasSkorNas = ind.skor_nasional !== null && ind.skor_nasional !== undefined;
                   const buktiYear1 = getBuktiByYear(ind, docYears[0]);
                   const buktiYear2 = getBuktiByYear(ind, docYears[1]);
 
@@ -607,12 +786,15 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                     <tr 
                       key={ind.id} 
                       className={`hover:bg-slate-50/60 transition-colors ${
-                        isVerified ? 'bg-emerald-50/10' : isRevision ? 'bg-amber-50/15' : ''
+                        hasSkorProv || hasSkorNas ? 'bg-blue-50/5' : ''
                       }`}
                     >
                       {/* 1. NOMOR INDIKATOR */}
-                      <td className="py-4 px-3 text-center align-top">
-                        <span className="inline-flex items-center justify-center min-w-[2.25rem] px-2 py-1 rounded-xl bg-slate-100 text-slate-800 font-black text-xs border border-slate-200/70 shadow-2xs">
+                      <td className="py-4 px-2 text-center align-top">
+                        <span 
+                          className="inline-flex items-center justify-center min-w-[2.25rem] px-2 py-1 rounded-xl bg-slate-100 text-slate-800 font-black text-xs border border-slate-200/70 shadow-2xs"
+                          title={`Indikator ${ind.nomor_indikator}`}
+                        >
                           {ind.nomor_indikator}
                         </span>
                       </td>
@@ -620,7 +802,10 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                       {/* 2. NAMA INDIKATOR + TOMBOL BULAT (i) + PENGAMPU */}
                       <td className="py-4 px-4 align-top space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <h4 className="text-[13px] md:text-sm font-black text-slate-900 leading-snug tracking-tight flex-1">
+                          <h4 
+                            className="text-[13px] md:text-sm font-black text-slate-900 leading-snug tracking-tight break-words line-clamp-3 hover:line-clamp-none transition-all flex-1 cursor-default"
+                            title={ind.nama_indikator}
+                          >
                             {ind.nama_indikator}
                           </h4>
 
@@ -654,46 +839,51 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
                         {/* BADGES METADATA */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <span className="inline-flex items-center gap-1 font-bold text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 shadow-2xs">
-                            <Building2 className="w-3 h-3 text-blue-600" />
-                            <span>{ind.instansi_pengampu_nama || 'Pengampu OPD'}</span>
+                          <span 
+                            className="inline-flex items-center gap-1 font-bold text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 shadow-2xs truncate max-w-[200px]"
+                            title={`Dinas Pengampu: ${ind.instansi_pengampu_nama || 'Pengampu OPD'}`}
+                          >
+                            <Building2 className="w-3 h-3 text-blue-600 shrink-0" />
+                            <span className="truncate">{ind.instansi_pengampu_nama || 'Pengampu OPD'}</span>
                           </span>
 
                           {getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 0 && (
                             <span 
-                              className="inline-flex items-center gap-1 font-semibold text-[10.5px] px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 shadow-2xs"
+                              className="inline-flex items-center gap-1 font-semibold text-[10.5px] px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 shadow-2xs truncate max-w-[200px]"
                               title={`Dinas Terkait (Crosscutting): ${getCrosscuttingNames(ind.crosscutting_instansi_ids).join(', ')}`}
                             >
-                              <Users className="w-3 h-3 text-indigo-600" />
-                              <span>Lintas: {getCrosscuttingNames(ind.crosscutting_instansi_ids).slice(0, 2).join(', ')}{getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 2 ? ` +${getCrosscuttingNames(ind.crosscutting_instansi_ids).length - 2}` : ''}</span>
+                              <Users className="w-3 h-3 text-indigo-600 shrink-0" />
+                              <span className="truncate">Lintas: {getCrosscuttingNames(ind.crosscutting_instansi_ids).slice(0, 2).join(', ')}{getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 2 ? ` +${getCrosscuttingNames(ind.crosscutting_instansi_ids).length - 2}` : ''}</span>
                             </span>
                           )}
 
                           {activeTatananId === null && (
-                            <span className="inline-block font-semibold text-[11px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 border border-slate-200/60">
+                            <span className="inline-block font-semibold text-[11px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 border border-slate-200/60 truncate max-w-[150px]" title={ind.nama_tatanan}>
                               {ind.nama_tatanan}
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* 3. SKOR MANDIRI DROPDOWN COMPACT */}
-                      <td className="py-4 px-3 align-top text-center">
+                      {/* 3. SKOR PROVINSI */}
+                      <td className="py-4 px-2 align-top text-center bg-blue-50/10 border-l border-r border-slate-200/70">
                         <select
-                          value={hasScore ? String(ind.skor_mandiri) : ''}
+                          value={hasSkorProv ? String(ind.skor_provinsi) : ''}
+                          disabled={!canAccess}
                           onChange={(e) => {
                             const val = e.target.value;
-                            if (val !== '') {
-                              handleSaveSkor(ind, Number(val));
-                            }
+                            handleSaveSkorProvinsi(ind, val !== '' ? Number(val) : null);
                           }}
-                          className={`w-full py-2 px-2.5 rounded-xl text-xs font-black border transition-all cursor-pointer text-center shadow-2xs ${
-                            hasScore
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                          title={canAccess ? `Skor Provinsi: ${ind.skor_provinsi ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
+                          className={`w-full py-1.5 px-1 rounded-xl text-xs font-black border transition-all text-center shadow-2xs ${
+                            !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
+                          }${
+                            hasSkorProv
+                              ? 'bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100'
                               : 'bg-slate-50 text-slate-400 border-slate-200 hover:border-slate-300'
                           }`}
                         >
-                          <option value="">Pilih Skor</option>
+                          <option value="">-</option>
                           <option value="100">100</option>
                           <option value="75">75</option>
                           <option value="50">50</option>
@@ -702,14 +892,41 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                         </select>
                       </td>
 
-                      {/* 4. DOKUMEN TAHUN 1 (MISAL 2025) */}
-                      <td className="py-4 px-3.5 align-top bg-emerald-50/15 border-l border-r border-slate-200/70 space-y-2">
+                      {/* 4. SKOR NASIONAL */}
+                      <td className="py-4 px-2 align-top text-center bg-indigo-50/10 border-r border-slate-200/70">
+                        <select
+                          value={hasSkorNas ? String(ind.skor_nasional) : ''}
+                          disabled={!canAccess}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            handleSaveSkorNasional(ind, val !== '' ? Number(val) : null);
+                          }}
+                          title={canAccess ? `Skor Nasional: ${ind.skor_nasional ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
+                          className={`w-full py-1.5 px-1 rounded-xl text-xs font-black border transition-all text-center shadow-2xs ${
+                            !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
+                          }${
+                            hasSkorNas
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+                              : 'bg-slate-50 text-slate-400 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <option value="">-</option>
+                          <option value="100">100</option>
+                          <option value="75">75</option>
+                          <option value="50">50</option>
+                          <option value="25">25</option>
+                          <option value="0">0</option>
+                        </select>
+                      </td>
+
+                      {/* 5. DOKUMEN TAHUN 1 (MISAL 2025) */}
+                      <td className="py-4 px-3 align-top bg-emerald-50/15 border-r border-slate-200/70 space-y-2">
                         {buktiYear1.length > 0 && (
                           <div className="space-y-1.5">
                             {buktiYear1.map((bukti) => (
                               <div 
                                 key={bukti.id} 
-                                className="bg-white px-2.5 py-1.5 rounded-xl border border-slate-200/90 flex items-center justify-between gap-1.5 text-[11px] shadow-2xs hover:border-emerald-300 transition-colors"
+                                className="bg-white px-2.5 py-1.5 rounded-xl border border-slate-200/90 flex items-center justify-between gap-1 text-[11px] shadow-2xs hover:border-emerald-300 transition-colors"
                               >
                                 <div 
                                   className="flex items-center gap-1.5 truncate flex-1 cursor-pointer"
@@ -720,14 +937,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                                       window.open(bukti.url_external, '_blank');
                                     }
                                   }}
-                                  title="Klik untuk melihat berkas"
+                                  title={`Klik untuk melihat: ${bukti.nama_berkas}`}
                                 >
                                   {bukti.tipe_sumber === 'link_url' ? (
                                     <LinkIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                                   ) : (
                                     <FileText className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                                   )}
-                                  <span className="font-semibold text-slate-800 hover:text-emerald-700 transition-colors truncate" title={bukti.nama_berkas}>
+                                  <span className="font-semibold text-slate-800 hover:text-emerald-700 transition-colors truncate block max-w-[130px]" title={bukti.nama_berkas}>
                                     {bukti.nama_berkas}
                                   </span>
                                 </div>
@@ -741,14 +958,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                                         window.open(bukti.url_external, '_blank');
                                       }
                                     }}
-                                    className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-slate-50 transition-colors"
+                                    className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-slate-50 transition-colors cursor-pointer"
                                     title="Lihat Berkas"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteBukti(bukti.id)}
-                                    className="p-1 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                    className="p-1 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                                     title="Hapus Berkas"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -787,14 +1004,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                         </div>
                       </td>
 
-                      {/* 5. DOKUMEN TAHUN 2 (MISAL 2026) */}
-                      <td className="py-4 px-3.5 align-top bg-teal-50/15 border-r border-slate-200/70 space-y-2">
+                      {/* 6. DOKUMEN TAHUN 2 (MISAL 2026) */}
+                      <td className="py-4 px-3 align-top bg-teal-50/15 border-r border-slate-200/70 space-y-2">
                         {buktiYear2.length > 0 && (
                           <div className="space-y-1.5">
                             {buktiYear2.map((bukti) => (
                               <div 
                                 key={bukti.id} 
-                                className="bg-white px-2.5 py-1.5 rounded-xl border border-slate-200/90 flex items-center justify-between gap-1.5 text-[11px] shadow-2xs hover:border-teal-300 transition-colors"
+                                className="bg-white px-2.5 py-1.5 rounded-xl border border-slate-200/90 flex items-center justify-between gap-1 text-[11px] shadow-2xs hover:border-teal-300 transition-colors"
                               >
                                 <div 
                                   className="flex items-center gap-1.5 truncate flex-1 cursor-pointer"
@@ -805,14 +1022,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                                       window.open(bukti.url_external, '_blank');
                                     }
                                   }}
-                                  title="Klik untuk melihat berkas"
+                                  title={`Klik untuk melihat: ${bukti.nama_berkas}`}
                                 >
                                   {bukti.tipe_sumber === 'link_url' ? (
                                     <LinkIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                                   ) : (
                                     <FileText className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                                   )}
-                                  <span className="font-semibold text-slate-800 hover:text-teal-700 transition-colors truncate" title={bukti.nama_berkas}>
+                                  <span className="font-semibold text-slate-800 hover:text-teal-700 transition-colors truncate block max-w-[130px]" title={bukti.nama_berkas}>
                                     {bukti.nama_berkas}
                                   </span>
                                 </div>
@@ -826,14 +1043,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                                         window.open(bukti.url_external, '_blank');
                                       }
                                     }}
-                                    className="p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-slate-50 transition-colors"
+                                    className="p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-slate-50 transition-colors cursor-pointer"
                                     title="Lihat Berkas"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteBukti(bukti.id)}
-                                    className="p-1 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                    className="p-1 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                                     title="Hapus Berkas"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -872,47 +1089,43 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                         </div>
                       </td>
 
-                      {/* 6. VERIFIKASI & CATATAN DESK */}
-                      <td className="py-4 px-3 align-top text-center space-y-1.5">
-                        {isVerified ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 text-[10px] font-black border border-emerald-200 shadow-2xs">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Disetujui ({ind.skor_verifikasi})</span>
-                          </span>
-                        ) : isRevision ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 text-[10px] font-black border border-amber-200 shadow-2xs">
-                              <AlertTriangle className="w-3 h-3" />
-                              <span>Perlu Revisi</span>
-                            </span>
-                            {ind.catatan_rekomendasi && (
-                              <p className="text-[10px] text-amber-900 bg-amber-50 p-2 rounded-xl border border-amber-200 text-left line-clamp-2 leading-relaxed" title={ind.catatan_rekomendasi}>
-                                {ind.catatan_rekomendasi}
-                              </p>
-                            )}
+                      {/* 7. CATATAN DINAS (MENGGANTIKAN STATUS & VERIFIKASI) */}
+                      <td className="py-4 px-3 align-top space-y-1.5">
+                        {ind.catatan ? (
+                          <div
+                            onClick={() => handleOpenCatatanModal(ind)}
+                            className="group bg-slate-50 hover:bg-slate-100/90 p-2.5 rounded-xl border border-slate-200/90 hover:border-blue-300 transition-all cursor-pointer text-left shadow-2xs"
+                            title={`Catatan: ${ind.catatan}\n(Klik untuk melihat atau mengedit)`}
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className="text-[10px] font-extrabold text-blue-700 flex items-center gap-1">
+                                <MessageSquare className="w-3 h-3 text-blue-600 shrink-0" />
+                                <span>Catatan Dinas</span>
+                              </span>
+                              {canAccess && (
+                                <Pencil className="w-2.5 h-2.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-700 leading-relaxed break-words line-clamp-3 font-medium">
+                              {ind.catatan}
+                            </p>
                           </div>
                         ) : (
-                          <span className="inline-block px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 text-[10px] font-bold border border-slate-200">
-                            Belum Diverifikasi
-                          </span>
-                        )}
-
-                        {/* Tombol Verifikasi untuk Admin/Bapperida */}
-                        {isBapperida && (
-                          <div>
+                          canAccess ? (
                             <button
-                              onClick={() => {
-                                setActiveIndForVerif(ind);
-                                setVerifSkor(ind.skor_verifikasi !== null && ind.skor_verifikasi !== undefined ? ind.skor_verifikasi : ind.skor_mandiri || 100);
-                                setVerifStatus(ind.status_verifikasi || 'disetujui');
-                                setVerifCatatan(ind.catatan_rekomendasi || '');
-                              }}
-                              className="mt-1.5 px-3 py-1.5 rounded-xl bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 text-[10px] font-bold transition-all flex items-center justify-center gap-1 mx-auto shadow-2xs"
+                              type="button"
+                              onClick={() => handleOpenCatatanModal(ind)}
+                              className="w-full py-2 px-2.5 rounded-xl border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-500 hover:text-blue-700 transition-all text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                              title="Klik untuk menambahkan catatan dinas"
                             >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Verifikasi Desk</span>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Tambah Catatan</span>
                             </button>
-                          </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic block py-2 text-center" title="Belum ada catatan dari dinas">
+                              -
+                            </span>
+                          )
                         )}
                       </td>
                     </tr>
@@ -1023,22 +1236,19 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                 
                 <div className="grid grid-cols-1 gap-2">
                   {infoIndikator.kriteria_skala.map((k) => {
-                    const isSelected = infoIndikator.skor_mandiri === k.skor;
+                    const isProv = infoIndikator.skor_provinsi === k.skor;
+                    const isNas = infoIndikator.skor_nasional === k.skor;
                     return (
                       <div
                         key={k.id}
-                        onClick={() => {
-                          handleSaveSkor(infoIndikator, k.skor);
-                          setInfoIndikator({ ...infoIndikator, skor_mandiri: k.skor });
-                        }}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 ${
-                          isSelected
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                            : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30'
+                        className={`p-3 rounded-2xl border transition-all flex items-start gap-3 ${
+                          isProv || isNas
+                            ? 'bg-slate-50 border-blue-300 shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200'
                         }`}
                       >
                         <span className={`px-2.5 py-1 rounded-xl text-xs font-black shrink-0 ${
-                          isSelected ? 'bg-white text-emerald-900' : 'bg-slate-100 text-slate-800'
+                          isProv || isNas ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-800'
                         }`}>
                           {k.skor}
                         </span>
@@ -1046,11 +1256,18 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                           <p className="text-xs leading-relaxed font-medium pt-0.5">
                             {k.kriteria}
                           </p>
-                          {isSelected && (
-                            <span className="inline-block mt-1 text-[10px] font-bold text-emerald-100 bg-emerald-700 px-2 py-0.5 rounded">
-                              ✓ Skor terpilih saat ini
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                            {isProv && (
+                              <span className="inline-block text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
+                                ✓ Skor Provinsi: {k.skor}
+                              </span>
+                            )}
+                            {isNas && (
+                              <span className="inline-block text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded">
+                                ✓ Skor Nasional: {k.skor}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1461,6 +1678,90 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                 >
                   {isVerifying ? 'Menyimpan...' : 'Sahkan Verifikasi'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CATATAN DINAS */}
+      {activeIndForCatatan && (
+        <div 
+          onClick={() => setActiveIndForCatatan(null)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3 gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-lg bg-blue-600 text-white font-black text-xs">
+                    Indikator {activeIndForCatatan.nomor_indikator}
+                  </span>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                    {activeIndForCatatan.instansi_pengampu_nama || 'Pengampu OPD'}
+                  </span>
+                </div>
+                <h3 className="font-black text-slate-900 text-sm leading-snug break-words" title={activeIndForCatatan.nama_indikator}>
+                  {activeIndForCatatan.nama_indikator}
+                </h3>
+              </div>
+              <button 
+                onClick={() => setActiveIndForCatatan(null)}
+                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCatatan} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                  <span>Catatan Pemenuhan Indikator</span>
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    {checkUserCanAccessDinas(activeIndForCatatan) ? 'Dapat diedit oleh personil dinas' : 'Mode Baca (Hanya dinas pengampu/terkait)'}
+                  </span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={catatanText}
+                  onChange={(e) => setCatatanText(e.target.value)}
+                  disabled={!checkUserCanAccessDinas(activeIndForCatatan)}
+                  placeholder="Tuliskan catatan, progres, atau kendala terkait pemenuhan bukti dukung indikator ini..."
+                  className={`w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 font-medium leading-relaxed focus:outline-none focus:border-blue-500 ${
+                    !checkUserCanAccessDinas(activeIndForCatatan) ? 'opacity-80 bg-slate-100 cursor-not-allowed' : ''
+                  }`}
+                />
+              </div>
+
+              {!checkUserCanAccessDinas(activeIndForCatatan) && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Hak akses pengisian/pengubahan catatan hanya dimiliki oleh semua user di <strong>{activeIndForCatatan.instansi_pengampu_nama || 'dinas pengampu'}</strong> serta Tim Pembina KKS Bapperida.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setActiveIndForCatatan(null)}
+                  className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                {checkUserCanAccessDinas(activeIndForCatatan) && (
+                  <button
+                    type="submit"
+                    disabled={isSavingCatatan}
+                    className="px-5 py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-700 font-black shadow-md shadow-blue-600/20 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                  >
+                    {isSavingCatatan ? 'Menyimpan...' : 'Simpan Catatan'}
+                  </button>
+                )}
               </div>
             </form>
           </div>

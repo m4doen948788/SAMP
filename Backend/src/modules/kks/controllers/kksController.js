@@ -71,7 +71,7 @@ const kksController = {
           COUNT(i.id) AS total_indikator,
           COUNT(DISTINCT pm.id) AS total_diisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
-          AVG(COALESCE(v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
         FROM kks_tatanan t
         LEFT JOIN kks_indikator i ON i.tatanan_id = t.id AND i.tahun = t.tahun
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = t.tahun
@@ -88,7 +88,7 @@ const kksController = {
           COUNT(DISTINCT pm.id) AS total_diisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT bd.id) AS total_berkas,
-          AVG(COALESCE(v.skor_verifikasi, pm.skor_mandiri, 0)) AS rata_rata_skor
+          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS rata_rata_skor
         FROM kks_indikator i
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
         LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
@@ -158,7 +158,7 @@ const kksController = {
           COUNT(DISTINCT bd.id) AS total_bukti,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'perlu_perbaikan' THEN pm.id END) AS total_revisi,
-          AVG(COALESCE(v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
         FROM kks_indikator i
         LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
@@ -229,7 +229,10 @@ const kksController = {
           t.nomor_tatanan,
           t.warna_tema AS tatanan_warna,
           pm.id AS penilaian_id,
+          pm.skor_provinsi,
+          pm.skor_nasional,
           pm.skor_mandiri,
+          COALESCE(pm.catatan, pm.catatan_opd) AS catatan,
           pm.catatan_opd,
           pm.status_pengisian,
           pm.submitted_at,
@@ -314,10 +317,10 @@ const kksController = {
     }
   },
 
-  // 5. Simpan / Update Penilaian Mandiri OPD
+  // 5. Simpan / Update Penilaian KKS (Skor Provinsi, Skor Nasional & Catatan OPD)
   savePenilaian: async (req, res) => {
     try {
-      const { tahun, indikator_id, skor_mandiri, catatan_opd, status_pengisian } = req.body;
+      const { tahun, indikator_id, skor_mandiri, skor_provinsi, skor_nasional, catatan, catatan_opd, status_pengisian } = req.body;
       const user = req.user || {};
       const instansiId = req.body.instansi_id || user.instansi_id || 2; // fallback Bapperida
 
@@ -325,36 +328,55 @@ const kksController = {
         return res.status(400).json({ success: false, message: 'Indikator ID dan Tahun wajib diisi!' });
       }
 
+      const finalCatatan = catatan !== undefined ? catatan : catatan_opd;
+
       // Upsert penilaian mandiri
       const [existing] = await pool.query(
-        'SELECT id FROM kks_penilaian_mandiri WHERE tahun = ? AND indikator_id = ? AND instansi_id = ?',
+        'SELECT id, skor_mandiri, skor_provinsi, skor_nasional, catatan, catatan_opd FROM kks_penilaian_mandiri WHERE tahun = ? AND indikator_id = ? AND instansi_id = ?',
         [tahun, indikator_id, instansiId]
       );
 
       let penilaianId;
       if (existing.length > 0) {
         penilaianId = existing[0].id;
+        const cur = existing[0];
+        const newSkorProv = skor_provinsi !== undefined ? skor_provinsi : cur.skor_provinsi;
+        const newSkorNas = skor_nasional !== undefined ? skor_nasional : cur.skor_nasional;
+        const newSkorMan = skor_mandiri !== undefined ? skor_mandiri : cur.skor_mandiri;
+        const newCatatan = finalCatatan !== undefined ? finalCatatan : (cur.catatan || cur.catatan_opd);
+
         await pool.query(`
           UPDATE kks_penilaian_mandiri
-          SET skor_mandiri = ?, catatan_opd = ?, status_pengisian = ?, submitted_at = NOW(), user_id_pengisi = ?
+          SET skor_provinsi = ?, skor_nasional = ?, skor_mandiri = ?, catatan = ?, catatan_opd = ?, status_pengisian = ?, submitted_at = NOW(), user_id_pengisi = ?
           WHERE id = ?
-        `, [skor_mandiri, catatan_opd || null, status_pengisian || 'siap_verifikasi', user.id || null, penilaianId]);
+        `, [newSkorProv, newSkorNas, newSkorMan, newCatatan, newCatatan, status_pengisian || 'siap_verifikasi', user.id || null, penilaianId]);
       } else {
         const [ins] = await pool.query(`
-          INSERT INTO kks_penilaian_mandiri (tahun, indikator_id, instansi_id, skor_mandiri, catatan_opd, status_pengisian, submitted_at, user_id_pengisi)
-          VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)
-        `, [tahun, indikator_id, instansiId, skor_mandiri, catatan_opd || null, status_pengisian || 'siap_verifikasi', user.id || null]);
+          INSERT INTO kks_penilaian_mandiri (tahun, indikator_id, instansi_id, skor_provinsi, skor_nasional, skor_mandiri, catatan, catatan_opd, status_pengisian, submitted_at, user_id_pengisi)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)
+        `, [
+          tahun, 
+          indikator_id, 
+          instansiId, 
+          skor_provinsi !== undefined ? skor_provinsi : null, 
+          skor_nasional !== undefined ? skor_nasional : null, 
+          skor_mandiri !== undefined ? skor_mandiri : null, 
+          finalCatatan || null, 
+          finalCatatan || null, 
+          status_pengisian || 'siap_verifikasi', 
+          user.id || null
+        ]);
         penilaianId = ins.insertId;
       }
 
       res.status(200).json({
         success: true,
-        message: 'Penilaian mandiri berhasil disimpan!',
+        message: 'Penilaian KKS berhasil disimpan!',
         data: { penilaian_id: penilaianId }
       });
     } catch (err) {
       console.error('KKS savePenilaian error:', err);
-      res.status(500).json({ success: false, message: 'Gagal menyimpan penilaian mandiri', error: err.message });
+      res.status(500).json({ success: false, message: 'Gagal menyimpan penilaian KKS', error: err.message });
     }
   },
 

@@ -95,6 +95,7 @@ const publicSkpRoutes = require('./modules/activity/routes/publicSkpRoutes');
 const convertRoutes = require('./modules/system/routes/convertRoutes');
 const todoRoutes = require('./modules/system/routes/todoRoutes');
 const kksRoutes = require('./modules/kks/routes/kksRoutes');
+const dashboardSearchRoutes = require('./modules/system/routes/dashboardSearchRoutes');
 
 
 
@@ -217,6 +218,7 @@ app.use('/api/notulen', notulenRoutes);
 app.use('/api/notulen-templates', notulenTemplateRoutes);
 app.use('/api/skp', skpRoutes);
 app.use('/api/nayaxa', require('./modules/ai/routes/nayaxaRoutes'));
+app.use('/api/dashboard', dashboardSearchRoutes);
 
 
 const { startCleanupScheduler } = require('./modules/correspondence/services/cleanupService');

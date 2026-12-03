@@ -18,8 +18,7 @@ import {
   Activity,
   Minus,
   Maximize2,
-  Minimize2,
-  Filter
+  Minimize2
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { api } from '@/src/services/api';
@@ -1792,7 +1791,7 @@ export const MacroDataTable: React.FC = () => {
               title="Filter / cari grafik indikator"
               aria-label="Filter grafik indikator"
             >
-              <Filter size={14} />
+              <Search size={14} />
               {cardSearchQuery.trim() && (
                 <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
               )}

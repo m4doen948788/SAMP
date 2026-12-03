@@ -52,12 +52,15 @@ export const kksApi = {
     return res.json();
   },
 
-  // 5. Simpan Self Assessment
+  // 5. Simpan Self Assessment / Penilaian KKS (Skor Provinsi, Skor Nasional & Catatan)
   savePenilaian: async (data: {
     tahun: number;
     indikator_id: number;
-    skor_mandiri: number;
-    catatan_opd?: string;
+    skor_provinsi?: number | null;
+    skor_nasional?: number | null;
+    skor_mandiri?: number | null;
+    catatan?: string | null;
+    catatan_opd?: string | null;
     status_pengisian?: string;
     instansi_id?: number;
   }): Promise<{ success: boolean; message: string; data?: { penilaian_id: number } }> => {

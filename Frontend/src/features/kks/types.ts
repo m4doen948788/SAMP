@@ -93,9 +93,12 @@ export interface KksIndikator {
   crosscutting_instansi_ids?: string | null;
   catatan_khusus?: string | null;
   urutan: number;
-  // Relasi pengisian mandiri
+  // Relasi pengisian mandiri / penilaian KKS
   penilaian_id?: number | null;
+  skor_provinsi?: number | null;
+  skor_nasional?: number | null;
   skor_mandiri?: number | null;
+  catatan?: string | null;
   catatan_opd?: string | null;
   status_pengisian?: 'belum_diisi' | 'draft' | 'siap_verifikasi';
   submitted_at?: string | null;

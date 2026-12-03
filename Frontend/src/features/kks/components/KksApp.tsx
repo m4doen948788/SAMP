@@ -16,10 +16,101 @@ interface Props {
 
 export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard' }) => {
   const { isAuthenticated, user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login'>(initialTab);
-  const [selectedTahun, setSelectedTahun] = useState<number>(2026);
+
+  // Helper untuk membaca parameter URL atau localStorage agar saat refresh halaman tidak berpindah
+  const getInitialTab = (): 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login' => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const urlTab = p.get('tab');
+      if (urlTab === 'dashboard' || urlTab === 'workspace' || urlTab === 'leaderboard' || urlTab === 'admin' || urlTab === 'login') {
+        return urlTab;
+      }
+      const savedTab = localStorage.getItem('kks_active_tab');
+      if (savedTab === 'dashboard' || savedTab === 'workspace' || savedTab === 'leaderboard' || savedTab === 'admin' || savedTab === 'login') {
+        return savedTab;
+      }
+    }
+    return initialTab || 'dashboard';
+  };
+
+  const getInitialTahun = (): number => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const urlTahun = p.get('tahun');
+      if (urlTahun && !isNaN(Number(urlTahun))) {
+        return Number(urlTahun);
+      }
+      const savedTahun = localStorage.getItem('kks_selected_tahun');
+      if (savedTahun && !isNaN(Number(savedTahun))) {
+        return Number(savedTahun);
+      }
+    }
+    return 2026;
+  };
+
+  const getInitialTatanan = (): number | null => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const urlTat = p.get('tatanan');
+      if (urlTat === 'all') return null;
+      if (urlTat && !isNaN(Number(urlTat))) {
+        return Number(urlTat);
+      }
+      const savedTat = localStorage.getItem('kks_active_tatanan_id');
+      if (savedTat === 'all') return null;
+      if (savedTat && !isNaN(Number(savedTat))) {
+        return Number(savedTat);
+      }
+    }
+    return null;
+  };
+
+  const [activeTab, setActiveTabState] = useState<'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login'>(getInitialTab);
+  const [selectedTahun, setSelectedTahunState] = useState<number>(getInitialTahun);
   const [availableYears, setAvailableYears] = useState<number[]>([2026]);
-  const [selectedTatananForWorkspace, setSelectedTatananForWorkspace] = useState<number | null>(null);
+  const [selectedTatananForWorkspace, setSelectedTatananForWorkspace] = useState<number | null>(getInitialTatanan);
+
+  // Sync perubahan tab, tahun, dan tatanan ke localStorage dan URL address bar
+  const updateKksUrl = (newParams: { tab?: string; tahun?: number; tatanan?: number | string | null }) => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (newParams.tab !== undefined) {
+      url.searchParams.set('tab', newParams.tab);
+    }
+    if (newParams.tahun !== undefined) {
+      url.searchParams.set('tahun', String(newParams.tahun));
+    }
+    if (newParams.tatanan !== undefined) {
+      if (newParams.tatanan === null || newParams.tatanan === 'all') {
+        url.searchParams.set('tatanan', 'all');
+      } else {
+        url.searchParams.set('tatanan', String(newParams.tatanan));
+      }
+    }
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  const setActiveTab = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login') => {
+    setActiveTabState(tab);
+    localStorage.setItem('kks_active_tab', tab);
+    updateKksUrl({ tab });
+  };
+
+  const setSelectedTahun = (tahun: number) => {
+    setSelectedTahunState(tahun);
+    localStorage.setItem('kks_selected_tahun', String(tahun));
+    updateKksUrl({ tahun });
+  };
+
+  const handleSelectTatanan = (tatananId: number | null) => {
+    setSelectedTatananForWorkspace(tatananId);
+    if (tatananId === null) {
+      localStorage.setItem('kks_active_tatanan_id', 'all');
+    } else {
+      localStorage.setItem('kks_active_tatanan_id', String(tatananId));
+    }
+    updateKksUrl({ tatanan: tatananId === null ? 'all' : tatananId });
+  };
   
   // Leaderboard data for full view
   const [leaderboardData, setLeaderboardData] = useState<KksLeaderboardOpd[]>([]);
@@ -77,7 +168,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
         <KksDashboardPage
           selectedTahun={selectedTahun}
           onOpenTatanan={(tatananId) => {
-            setSelectedTatananForWorkspace(tatananId);
+            handleSelectTatanan(tatananId);
             setActiveTab('workspace');
           }}
           onGoToLeaderboard={() => setActiveTab('leaderboard')}
@@ -89,6 +180,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
         <KksWorkspacePage
           selectedTahun={selectedTahun}
           initialTatananId={selectedTatananForWorkspace}
+          onTatananChange={handleSelectTatanan}
         />
       )}
 
