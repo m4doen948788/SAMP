@@ -28,6 +28,7 @@ async function ensureDataMakroTablesAndData() {
                 nama_data VARCHAR(255) NOT NULL,
                 tematik_id INT NULL,
                 sumber_data VARCHAR(255) NULL,
+                sumber_url TEXT NULL,
                 satuan_id INT NULL,
                 urutan INT DEFAULT 0,
                 is_active TINYINT DEFAULT 1,

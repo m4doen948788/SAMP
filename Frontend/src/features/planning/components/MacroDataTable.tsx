@@ -30,6 +30,7 @@ interface MacroIndicator {
   nama_data: string;
   tematik_id: number | null;
   sumber_data: string | null;
+  sumber_url?: string | null;
   satuan_id: number | null;
   satuan_nama?: string;
   tematik_nama?: string;
@@ -1429,14 +1430,35 @@ export const MacroDataTable: React.FC = () => {
             title={cardTooltip}
           >
             <span className="truncate" title={ind.nama_data}>{ind.nama_data}</span>
-            {ind.sumber_data && (
-              <span 
-                className="text-[8.5px] font-bold text-slate-500 shrink-0 px-1.5 py-0.5 rounded bg-slate-100/90 border border-slate-200/70 leading-none whitespace-nowrap"
-                title={`Sumber Data: ${ind.sumber_data}`}
-              >
-                {ind.sumber_data.toLowerCase().startsWith('sumber') ? ind.sumber_data : `Sumber: ${ind.sumber_data}`}
-              </span>
-            )}
+            {(ind.sumber_data || ind.sumber_url) && (() => {
+              const labelText = ind.sumber_data
+                ? (ind.sumber_data.toLowerCase().startsWith('sumber') ? ind.sumber_data : `Sumber: ${ind.sumber_data}`)
+                : 'Sumber Data';
+              const rawUrl = (ind.sumber_url || '').trim();
+              if (rawUrl) {
+                const href = rawUrl.startsWith('http://') || rawUrl.startsWith('https://') ? rawUrl : `https://${rawUrl}`;
+                return (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="text-[8.5px] font-bold text-blue-600 hover:text-blue-700 hover:underline shrink-0 px-1.5 py-0.5 rounded bg-blue-50/90 border border-blue-200/80 leading-none whitespace-nowrap transition-colors"
+                    title={`Buka Sumber Data: ${ind.sumber_data || rawUrl} (${rawUrl})`}
+                  >
+                    {labelText}
+                  </a>
+                );
+              }
+              return (
+                <span
+                  className="text-[8.5px] font-bold text-slate-500 shrink-0 px-1.5 py-0.5 rounded bg-slate-100/90 border border-slate-200/70 leading-none whitespace-nowrap"
+                  title={`Sumber Data: ${ind.sumber_data}`}
+                >
+                  {labelText}
+                </span>
+              );
+            })()}
           </div>
         </div>
 

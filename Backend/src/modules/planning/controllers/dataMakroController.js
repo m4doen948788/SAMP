@@ -20,6 +20,10 @@ async function ensureSingkatanAndParentsSchema() {
         if (defCols.length === 0) {
             await pool.query("ALTER TABLE data_makro ADD COLUMN definisi TEXT NULL AFTER rumus");
         }
+        const [urlCols] = await pool.query("SHOW COLUMNS FROM data_makro LIKE 'sumber_url'");
+        if (urlCols.length === 0) {
+            await pool.query("ALTER TABLE data_makro ADD COLUMN sumber_url TEXT NULL AFTER sumber_data");
+        }
 
         // 2. Ensure data_makro_parents table (many-to-many parent-child)
         await pool.query(`
@@ -391,7 +395,7 @@ const getWithNilai = async (req, res) => {
 const create = async (req, res) => {
     try {
         await ensureSingkatanAndParentsSchema();
-        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids } = req.body;
+        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, sumber_url, satuan_id, urutan, parent_id, parent_ids } = req.body;
         if (!nama_data) {
             return res.status(400).json({ success: false, message: 'Nama data wajib diisi' });
         }
@@ -403,8 +407,8 @@ const create = async (req, res) => {
         const firstParentId = effectiveParentIds[0] || null;
 
         const [result] = await pool.query(
-            'INSERT INTO data_makro (nama_data, singkatan, rumus, definisi, kode, tematik_id, sumber_data, satuan_id, urutan, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId, sumber_data || '', satuan_id || null, urutan || 0, firstParentId]
+            'INSERT INTO data_makro (nama_data, singkatan, rumus, definisi, kode, tematik_id, sumber_data, sumber_url, satuan_id, urutan, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId, sumber_data || '', sumber_url ? String(sumber_url).trim() : null, satuan_id || null, urutan || 0, firstParentId]
         );
         const newId = result.insertId;
 
@@ -428,7 +432,7 @@ const create = async (req, res) => {
 const update = async (req, res) => {
     try {
         await ensureSingkatanAndParentsSchema();
-        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, satuan_id, urutan, parent_id, parent_ids, sub_ids, is_active } = req.body;
+        const { nama_data, singkatan, rumus, definisi, kode, tematik_id, tematik_ids, sumber_data, sumber_url, satuan_id, urutan, parent_id, parent_ids, sub_ids, is_active } = req.body;
         const effectiveTematikIds = Array.isArray(tematik_ids) ? tematik_ids : (tematik_id ? [tematik_id] : (tematik_ids === null ? [] : undefined));
         const firstTematikId = effectiveTematikIds !== undefined ? (effectiveTematikIds[0] || null) : tematik_id;
 
@@ -438,8 +442,8 @@ const update = async (req, res) => {
         const firstParentId = effectiveParentIds !== undefined ? (effectiveParentIds[0] || null) : (parent_id || null);
 
         const [result] = await pool.query(
-            'UPDATE data_makro SET nama_data = ?, singkatan = ?, rumus = ?, definisi = ?, kode = ?, tematik_id = ?, sumber_data = ?, satuan_id = ?, urutan = ?, parent_id = ?, is_active = ? WHERE id = ?',
-            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId ?? null, sumber_data || '', satuan_id || null, urutan || 0, firstParentId, is_active ?? 1, req.params.id]
+            'UPDATE data_makro SET nama_data = ?, singkatan = ?, rumus = ?, definisi = ?, kode = ?, tematik_id = ?, sumber_data = ?, sumber_url = ?, satuan_id = ?, urutan = ?, parent_id = ?, is_active = ? WHERE id = ?',
+            [nama_data, singkatan || null, rumus || null, definisi || null, kode || '', firstTematikId ?? null, sumber_data || '', sumber_url ? String(sumber_url).trim() : null, satuan_id || null, urutan || 0, firstParentId, is_active ?? 1, req.params.id]
         );
         if (result.affectedRows === 0) {
             return res.status(404).json({ success: false, message: 'Data tidak ditemukan' });

@@ -26,7 +26,9 @@ import {
   UserCheck,
   Check,
   Sigma,
-  ClipboardEdit
+  ClipboardEdit,
+  Link2,
+  ExternalLink
 } from 'lucide-react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { BapperidaCurvesHeader, BapperidaSymbol } from '@/src/components/shared/BapperidaBrand';
@@ -42,6 +44,7 @@ interface MacroIndicator {
   tematik_id: number | null;
   tematik_ids?: number[];
   sumber_data: string | null;
+  sumber_url?: string | null;
   satuan_id: number | null;
   urutan: number;
   is_active: number;
@@ -106,6 +109,7 @@ interface AddMacroFormState {
   definisi: string;
   satuan_id: number | null;
   sumber_data: string;
+  sumber_url: string;
   tematik_ids: number[];
   parent_ids: number[];
   pegawai_ids: number[];
@@ -115,6 +119,156 @@ interface MacroFieldHeights {
   rumus: number;
   definisi: number;
 }
+
+interface WorkLinkOption {
+  id: number;
+  nama_aplikasi: string;
+  url: string;
+  sumber?: string | null;
+  asal_instansi?: string | null;
+}
+
+const WorkLinkUrlPickerButton: React.FC<{
+  onSelect: (item: WorkLinkOption) => void;
+}> = ({ onSelect }) => {
+  const [open, setOpen] = useState(false);
+  const [links, setLinks] = useState<WorkLinkOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (!open || links.length > 0) return;
+    let mounted = true;
+    setLoading(true);
+    api.aplikasiExternal
+      .getAll()
+      .then((res: any) => {
+        if (!mounted) return;
+        if (res?.success && Array.isArray(res.data)) {
+          setLinks(res.data.filter((x: any) => x.url && x.url !== '#'));
+        }
+      })
+      .catch((err: any) => console.error('Failed to load directory links:', err))
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [open, links.length]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return links;
+    return links.filter(
+      l =>
+        (l.nama_aplikasi || '').toLowerCase().includes(q) ||
+        (l.url || '').toLowerCase().includes(q) ||
+        (l.sumber || l.asal_instansi || '').toLowerCase().includes(q)
+    );
+  }, [links, search]);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setSearch('');
+          setOpen(true);
+        }}
+        className="px-3 py-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+        title="Pilih URL dari Direktori Link"
+      >
+        <Link2 size={14} />
+        <span>Pilih dari Direktori</span>
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100030] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setOpen(false)}
+          >
+            <div
+              className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[80vh]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+                <div className="flex items-center gap-2">
+                  <Link2 size={16} className="text-blue-600" />
+                  <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                    Pilih dari Direktori Link
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="p-4 border-b border-slate-100">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Cari nama aplikasi, sumber, atau URL..."
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-blue-400"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 custom-scrollbar">
+                {loading ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400">
+                    <Loader2 size={16} className="animate-spin text-blue-600" />
+                    <span>Memuat direktori link...</span>
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Tidak ada tautan yang cocok ditemukan.
+                  </div>
+                ) : (
+                  filtered.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelect(item);
+                        setOpen(false);
+                      }}
+                      className="w-full text-left px-4 py-2.5 hover:bg-blue-50/60 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-800 truncate">
+                          {item.nama_aplikasi}
+                        </div>
+                        <div className="text-[11px] text-blue-600 font-mono truncate">
+                          {item.url}
+                        </div>
+                        {(item.sumber || item.asal_instansi) && (
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Sumber: {item.sumber || item.asal_instansi}
+                          </div>
+                        )}
+                      </div>
+                      <ExternalLink size={13} className="text-slate-300 shrink-0" />
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 interface AddMacroIndicatorModalProps {
   isOpen: boolean;
@@ -148,6 +302,7 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
     definisi: '',
     satuan_id: null,
     sumber_data: '',
+    sumber_url: '',
     tematik_ids: [],
     parent_ids: [],
     pegawai_ids: []
@@ -162,6 +317,7 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
         definisi: '',
         satuan_id: null,
         sumber_data: '',
+        sumber_url: '',
         tematik_ids: [],
         parent_ids: [],
         pegawai_ids: []
@@ -298,6 +454,30 @@ const AddMacroIndicatorModal = React.memo(function AddMacroIndicatorModal({
                     value={form.sumber_data}
                     onChange={(e) => setForm(prev => ({ ...prev, sumber_data: e.target.value }))}
                     className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">URL Sumber Data (Opsional)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    placeholder="Contoh: https://sultra.bps.go.id/..."
+                    value={form.sumber_url}
+                    onChange={(e) => setForm(prev => ({ ...prev, sumber_url: e.target.value }))}
+                    className="flex-1 min-w-0 p-3 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                  <WorkLinkUrlPickerButton
+                    onSelect={(item) =>
+                      setForm(prev => ({
+                        ...prev,
+                        sumber_url: item.url,
+                        sumber_data: prev.sumber_data.trim()
+                          ? prev.sumber_data
+                          : item.sumber || item.asal_instansi || item.nama_aplikasi || '',
+                      }))
+                    }
                   />
                 </div>
               </div>
@@ -443,6 +623,7 @@ const EditMacroIndicatorModal = React.memo(function EditMacroIndicatorModal({
     definisi: '',
     satuan_id: null,
     sumber_data: '',
+    sumber_url: '',
     tematik_ids: [],
     parent_ids: [],
     pegawai_ids: []
@@ -458,6 +639,7 @@ const EditMacroIndicatorModal = React.memo(function EditMacroIndicatorModal({
         definisi: row.definisi || '',
         satuan_id: row.satuan_id ?? null,
         sumber_data: row.sumber_data || '',
+        sumber_url: row.sumber_url || '',
         tematik_ids: row.tematik_ids || (row.tematik_id ? [row.tematik_id] : []),
         parent_ids: row.sub_ids || [],
         pegawai_ids: row.assigned_pegawai_ids || []
@@ -593,6 +775,30 @@ const EditMacroIndicatorModal = React.memo(function EditMacroIndicatorModal({
                     value={form.sumber_data}
                     onChange={(e) => setForm(prev => ({ ...prev, sumber_data: e.target.value }))}
                     className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1.5">URL Sumber Data (Opsional)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    placeholder="Contoh: https://sultra.bps.go.id/..."
+                    value={form.sumber_url}
+                    onChange={(e) => setForm(prev => ({ ...prev, sumber_url: e.target.value }))}
+                    className="flex-1 min-w-0 p-3 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                  />
+                  <WorkLinkUrlPickerButton
+                    onSelect={(item) =>
+                      setForm(prev => ({
+                        ...prev,
+                        sumber_url: item.url,
+                        sumber_data: prev.sumber_data.trim()
+                          ? prev.sumber_data
+                          : item.sumber || item.asal_instansi || item.nama_aplikasi || '',
+                      }))
+                    }
                   />
                 </div>
               </div>
@@ -989,7 +1195,7 @@ export const DataMakro: React.FC = () => {
     try {
       const promises = [];
       
-      const metaChanged = ['nama_data', 'rumus', 'definisi', 'kode', 'tematik_id', 'tematik_ids', 'sumber_data', 'satuan_id'].some(
+      const metaChanged = ['nama_data', 'rumus', 'definisi', 'kode', 'tematik_id', 'tematik_ids', 'sumber_data', 'sumber_url', 'satuan_id'].some(
         k => (editDraft as Record<string, any>)[k] !== (original as Record<string, any>)[k]
       );
       if (metaChanged) {
@@ -1135,6 +1341,7 @@ export const DataMakro: React.FC = () => {
         definisi: submittedForm.definisi.trim() || null,
         satuan_id: submittedForm.satuan_id ? Number(submittedForm.satuan_id) : null,
         sumber_data: submittedForm.sumber_data.trim(),
+        sumber_url: submittedForm.sumber_url.trim() || null,
         tematik_ids: submittedForm.tematik_ids,
         sub_ids: submittedForm.parent_ids
       });
@@ -1164,6 +1371,7 @@ export const DataMakro: React.FC = () => {
         kode: '',
         satuan_id: submittedForm.satuan_id ? Number(submittedForm.satuan_id) : null,
         sumber_data: submittedForm.sumber_data.trim(),
+        sumber_url: submittedForm.sumber_url.trim() || null,
         tematik_ids: submittedForm.tematik_ids,
         parent_ids: submittedForm.parent_ids,
         urutan: data.length + 1,
@@ -1983,13 +2191,32 @@ export const DataMakro: React.FC = () => {
                         style={{ width: '80px', minWidth: '80px', maxWidth: '80px' }}
                       >
                         {isEditing && userCanEditDefinitions ? (
-                          <input
-                            type="text"
-                            value={rowData.sumber_data || ''}
-                            onChange={(e) => handleDraftUpdate('sumber_data', e.target.value)}
-                            className="w-full p-0.5 bg-white border border-blue-400 rounded text-xs outline-none"
-                            placeholder="Sumber"
-                          />
+                          <div className="space-y-1">
+                            <input
+                              type="text"
+                              value={rowData.sumber_data || ''}
+                              onChange={(e) => handleDraftUpdate('sumber_data', e.target.value)}
+                              className="w-full p-0.5 bg-white border border-blue-400 rounded text-xs outline-none"
+                              placeholder="Sumber"
+                            />
+                            <input
+                              type="url"
+                              value={rowData.sumber_url || ''}
+                              onChange={(e) => handleDraftUpdate('sumber_url', e.target.value)}
+                              className="w-full p-0.5 bg-white border border-blue-300 rounded text-[10px] outline-none"
+                              placeholder="https://..."
+                            />
+                          </div>
+                        ) : row.sumber_url ? (
+                          <a
+                            href={row.sumber_url.startsWith('http://') || row.sumber_url.startsWith('https://') ? row.sumber_url : `https://${row.sumber_url}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-600 hover:underline truncate block"
+                            title={`${row.sumber_data || 'Sumber Data'} (${row.sumber_url})`}
+                          >
+                            {row.sumber_data || 'Link Sumber'}
+                          </a>
                         ) : (
                           <span className="text-slate-500 truncate block">{row.sumber_data || '-'}</span>
                         )}
