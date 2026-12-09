@@ -28,6 +28,7 @@ interface MacroIndicator {
   id: number;
   kode: string;
   nama_data: string;
+  singkatan?: string | null;
   tematik_id: number | null;
   sumber_data: string | null;
   sumber_url?: string | null;
@@ -226,6 +227,10 @@ export const MacroDataTable: React.FC = () => {
     return user?.id ? `macro_chart_selected_user_${user.id}` : 'macro_chart_selected_guest';
   }, [user?.id]);
 
+  const knownIdsKey = useMemo(() => {
+    return user?.id ? `macro_chart_known_user_${user.id}` : 'macro_chart_known_guest';
+  }, [user?.id]);
+
   // Range of years to inspect for recent trends
   const startYear = 2017;
   const endYear = 2026;
@@ -305,31 +310,65 @@ export const MacroDataTable: React.FC = () => {
     return selectedIds.filter(id => availableIdSet.has(id));
   }, [selectedIds, indicators.length, availableIdSet]);
 
-  // 3. Initialize default selection once for new users, or auto-clean deleted indicators
+  // 3. Initialize default selection once for new users, auto-select newly added indicators, or auto-clean deleted indicators
   useEffect(() => {
     if (!hasLoadedPref || indicators.length === 0) return;
+
+    const currentAllIds = indicators.map(i => i.id);
+    let knownIds: number[] | null = null;
+    try {
+      const rawKnown = localStorage.getItem(knownIdsKey);
+      if (rawKnown !== null) {
+        const parsed = JSON.parse(rawKnown);
+        if (Array.isArray(parsed)) knownIds = parsed;
+      }
+    } catch {
+      knownIds = null;
+    }
 
     if (!hasInitializedRef.current && selectedIds.length === 0) {
       hasInitializedRef.current = true;
       const defaultIds = indicators.slice(0, 4).map(i => i.id);
       setSelectedIds(defaultIds);
       localStorage.setItem(storageKey, JSON.stringify(defaultIds));
+      localStorage.setItem(knownIdsKey, JSON.stringify(currentAllIds));
       if (user?.id) {
         api.dataMakro.saveUserChartSelection(defaultIds).catch(() => {});
       }
-    } else if (selectedIds.length > 0) {
-      hasInitializedRef.current = true;
-      // Auto-clean if any saved IDs have been deleted in DB
-      const cleaned = selectedIds.filter(id => availableIdSet.has(id));
-      if (cleaned.length !== selectedIds.length) {
-        setSelectedIds(cleaned);
-        localStorage.setItem(storageKey, JSON.stringify(cleaned));
-        if (user?.id) {
-          api.dataMakro.saveUserChartSelection(cleaned).catch(() => {});
-        }
+      return;
+    }
+
+    hasInitializedRef.current = true;
+
+    // Detect newly added indicators (IDs not yet seen in knownIdsKey)
+    let newlyAddedIds: number[] = [];
+    if (knownIds === null) {
+      localStorage.setItem(knownIdsKey, JSON.stringify(currentAllIds));
+    } else {
+      const knownSet = new Set(knownIds);
+      newlyAddedIds = currentAllIds.filter(id => !knownSet.has(id));
+      if (newlyAddedIds.length > 0) {
+        localStorage.setItem(knownIdsKey, JSON.stringify(Array.from(new Set([...knownIds, ...currentAllIds]))));
       }
     }
-  }, [hasLoadedPref, indicators, selectedIds, availableIdSet, storageKey, user?.id]);
+
+    // Auto-clean deleted IDs and append newly added IDs
+    const cleaned = selectedIds.filter(id => availableIdSet.has(id));
+    const nextSelected = newlyAddedIds.length > 0
+      ? Array.from(new Set([...cleaned, ...newlyAddedIds]))
+      : cleaned;
+
+    if (
+      newlyAddedIds.length > 0 ||
+      cleaned.length !== selectedIds.length
+    ) {
+      setSelectedIds(nextSelected);
+      localStorage.setItem(storageKey, JSON.stringify(nextSelected));
+      if (user?.id) {
+        api.dataMakro.saveUserChartSelection(nextSelected).catch(() => {});
+      }
+    }
+  }, [hasLoadedPref, indicators, selectedIds, availableIdSet, storageKey, knownIdsKey, user?.id]);
 
   // Click outside to close dropdown
   useEffect(() => {
@@ -1192,6 +1231,7 @@ export const MacroDataTable: React.FC = () => {
     const q = cardSearchQuery.toLowerCase();
     return list.filter(ind =>
       ind.nama_data.toLowerCase().includes(q) ||
+      (ind.singkatan && ind.singkatan.toLowerCase().includes(q)) ||
       (ind.kode && ind.kode.toLowerCase().includes(q)) ||
       (ind.satuan_nama && ind.satuan_nama.toLowerCase().includes(q)) ||
       (ind.sumber_data && ind.sumber_data.toLowerCase().includes(q)) ||
@@ -1213,6 +1253,7 @@ export const MacroDataTable: React.FC = () => {
     const q = searchQuery.toLowerCase();
     return indicators.filter(ind => 
       ind.nama_data.toLowerCase().includes(q) || 
+      (ind.singkatan && ind.singkatan.toLowerCase().includes(q)) ||
       (ind.kode && ind.kode.toLowerCase().includes(q)) ||
       (ind.satuan_nama && ind.satuan_nama.toLowerCase().includes(q))
     );
@@ -1924,6 +1965,7 @@ export const MacroDataTable: React.FC = () => {
                       const matched = indicators
                         .filter(ind =>
                           ind.nama_data.toLowerCase().includes(q) ||
+                          (ind.singkatan && ind.singkatan.toLowerCase().includes(q)) ||
                           (ind.kode && ind.kode.toLowerCase().includes(q)) ||
                           (ind.satuan_nama && ind.satuan_nama.toLowerCase().includes(q)) ||
                           (ind.sumber_data && ind.sumber_data.toLowerCase().includes(q))
