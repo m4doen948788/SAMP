@@ -300,7 +300,11 @@ export const UnifiedQuickAccessCard: React.FC = () => {
             <Zap size={17} strokeWidth={2.4} />
           </div>
           <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-black text-slate-800 tracking-tight uppercase flex items-center gap-1.5 whitespace-nowrap truncate max-w-[105px] xs:max-w-[150px] sm:max-w-none">
+            <h2
+              onClick={() => window.dispatchEvent(new CustomEvent('navigate-page', { detail: { page: 'quick-access' } }))}
+              className="text-xs sm:text-sm font-black text-slate-800 tracking-tight uppercase flex items-center gap-1.5 whitespace-nowrap truncate max-w-[105px] xs:max-w-[150px] sm:max-w-none cursor-pointer hover:underline transition-colors"
+              title="Buka halaman Akses Cepat"
+            >
               <span>Akses Cepat</span>
               {isSavingReorder && <Loader2 size={12} className="animate-spin text-slate-400" />}
             </h2>
