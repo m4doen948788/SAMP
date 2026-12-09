@@ -9,10 +9,70 @@ const rpjmdRenstraController = {
     // 1. Get Periode RPJMD
     getPeriode: async (req, res) => {
         try {
-            const [rows] = await pool.query('SELECT * FROM rpjmd_periode ORDER BY tahun_awal DESC');
+            const [rows] = await pool.query('SELECT * FROM rpjmd_periode ORDER BY is_active DESC, tahun_awal DESC');
             res.json({ success: true, data: rows });
         } catch (err) {
             console.error('Error in getPeriode:', err);
+            res.status(500).json({ success: false, message: err.message });
+        }
+    },
+
+    // 1b. Save / Update Periode RPJMD
+    savePeriode: async (req, res) => {
+        try {
+            if (!isBapperidaUser(req.user)) {
+                return res.status(403).json({ success: false, message: 'Akses ditolak' });
+            }
+            const { id, tahun_awal, tahun_akhir, is_active } = req.body;
+            if (!tahun_awal || !tahun_akhir) {
+                return res.status(400).json({ success: false, message: 'Tahun awal dan tahun akhir wajib diisi' });
+            }
+
+            const tAwal = Number(tahun_awal);
+            const tAkhir = Number(tahun_akhir);
+            const generatedNama = `RPJMD ${tAwal}-${tAkhir}`;
+            const activeFlag = is_active ? 1 : 0;
+
+            if (activeFlag) {
+                await pool.query('UPDATE rpjmd_periode SET is_active = FALSE');
+            }
+
+            let savedId = id;
+            if (id) {
+                await pool.query(
+                    'UPDATE rpjmd_periode SET nama_periode = ?, tahun_awal = ?, tahun_akhir = ?, is_active = ? WHERE id = ?',
+                    [generatedNama, tAwal, tAkhir, activeFlag, id]
+                );
+            } else {
+                const [result] = await pool.query(
+                    'INSERT INTO rpjmd_periode (nama_periode, tahun_awal, tahun_akhir, status_dokumen, is_active) VALUES (?, ?, ?, ?, ?)',
+                    [generatedNama, tAwal, tAkhir, 'Draft', activeFlag]
+                );
+                savedId = result.insertId;
+            }
+
+            res.json({ success: true, id: savedId, message: id ? 'Periode RPJMD berhasil diperbarui' : 'Periode RPJMD baru berhasil ditambahkan' });
+        } catch (err) {
+            console.error('Error in savePeriode:', err);
+            res.status(500).json({ success: false, message: err.message });
+        }
+    },
+
+    // 1c. Delete Periode RPJMD
+    deletePeriode: async (req, res) => {
+        try {
+            if (!isBapperidaUser(req.user)) {
+                return res.status(403).json({ success: false, message: 'Akses ditolak' });
+            }
+            const { id } = req.params;
+            const [countRows] = await pool.query('SELECT COUNT(*) as cnt FROM rpjmd_periode');
+            if (countRows[0].cnt <= 1) {
+                return res.status(400).json({ success: false, message: 'Minimal harus ada 1 periode RPJMD yang tersisa' });
+            }
+            await pool.query('DELETE FROM rpjmd_periode WHERE id = ?', [id]);
+            res.json({ success: true, message: 'Periode RPJMD berhasil dihapus' });
+        } catch (err) {
+            console.error('Error in deletePeriode:', err);
             res.status(500).json({ success: false, message: err.message });
         }
     },

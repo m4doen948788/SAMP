@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Building2, Calendar, ShieldCheck, Lock, Unlock, Plus, Edit2, Trash2, 
   CheckCircle2, AlertCircle, FileText, ChevronRight, Search, MoreVertical, 
@@ -132,6 +133,16 @@ const RpjmdRenstraPage: React.FC = () => {
   const [rpjpdSasaranList, setRpjpdSasaranList] = useState<any[]>([]);
   const [rpjpdDrawerOpen, setRpjpdDrawerOpen] = useState<boolean>(false);
 
+  // Modal State for Periode RPJMD Management
+  const [periodeModalOpen, setPeriodeModalOpen] = useState<boolean>(false);
+  const [periodeForm, setPeriodeForm] = useState<Partial<Periode>>({
+    nama_periode: '',
+    tahun_awal: new Date().getFullYear(),
+    tahun_akhir: new Date().getFullYear() + 4,
+    status_dokumen: 'Draft',
+    is_active: true
+  });
+
   // QAF Popover state
   const [qafAnchor, setQafAnchor] = useState<{ top: number; left: number; item: RenstraSubKegiatan } | null>(null);
 
@@ -161,17 +172,22 @@ const RpjmdRenstraPage: React.FC = () => {
 
   const fetchRPJPD = async () => {
     try {
-      const res = await fetch('/api/rpjpd', {
-        headers: { Authorization: `Bearer ${getToken()}` }
-      });
-      const data = await res.json();
-      if (data.success || Array.isArray(data)) {
-        const list = Array.isArray(data) ? data : data.data || [];
-        const flatSasaran = list.flatMap((v: any) =>
-          (v.misi_list || []).flatMap((m: any) => m.sasaran_list || [])
-        );
-        setRpjpdSasaranList(flatSasaran);
-      }
+      const headers = { Authorization: `Bearer ${getToken()}` };
+      const [sasaranRes, arahRes] = await Promise.all([
+        fetch('/api/rpjpd/sasaran', { headers }),
+        fetch('/api/rpjpd/arah-kebijakan', { headers })
+      ]);
+      const sasaranData = await sasaranRes.json();
+      const arahData = await arahRes.json();
+
+      const sasaranRows = sasaranData.success ? (sasaranData.data || []) : [];
+      const arahRows = arahData.success ? (arahData.data || []) : [];
+
+      const enrichedSasaran = sasaranRows.map((s: any) => ({
+        ...s,
+        arah_kebijakan_list: arahRows.filter((ak: any) => Number(ak.sasaran_pokok_id) === Number(s.id))
+      }));
+      setRpjpdSasaranList(enrichedSasaran);
     } catch (err) {
       console.error('Error fetching RPJPD reference:', err);
     }
@@ -233,7 +249,7 @@ const RpjmdRenstraPage: React.FC = () => {
     }
   };
 
-  const fetchPeriode = async () => {
+  const fetchPeriode = async (preferId?: number) => {
     try {
       const res = await fetch('/api/planning/rpjmd-renstra/periode', {
         headers: { Authorization: `Bearer ${getToken()}` }
@@ -241,10 +257,68 @@ const RpjmdRenstraPage: React.FC = () => {
       const data = await res.json();
       if (data.success && data.data.length > 0) {
         setPeriodeList(data.data);
-        setSelectedPeriodeId(data.data[0].id);
+        if (preferId && data.data.some((p: Periode) => p.id === preferId)) {
+          setSelectedPeriodeId(preferId);
+        } else if (!selectedPeriodeId || !data.data.some((p: Periode) => p.id === selectedPeriodeId)) {
+          setSelectedPeriodeId(data.data[0].id);
+        }
       }
     } catch (err) {
       console.error('Error fetching periode:', err);
+    }
+  };
+
+  const resetPeriodeForm = () => {
+    setPeriodeForm({
+      nama_periode: '',
+      tahun_awal: new Date().getFullYear(),
+      tahun_akhir: new Date().getFullYear() + 4,
+      status_dokumen: 'Draft',
+      is_active: true
+    });
+  };
+
+  const handleSavePeriode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/planning/rpjmd-renstra/periode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`
+        },
+        body: JSON.stringify(periodeForm)
+      });
+      const data = await res.json();
+      if (data.success) {
+        showNotif('success', data.message);
+        resetPeriodeForm();
+        await fetchPeriode(data.id);
+      } else {
+        showNotif('error', data.message);
+      }
+    } catch (err: any) {
+      showNotif('error', err.message);
+    }
+  };
+
+  const handleDeletePeriode = async (id: number) => {
+    if (!window.confirm('Hapus periode RPJMD ini? Semua data Visi/Misi/Tujuan/Sasaran pada periode ini akan ikut terhapus.')) return;
+    try {
+      const res = await fetch(`/api/planning/rpjmd-renstra/periode/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        showNotif('success', data.message);
+        if (selectedPeriodeId === id) setSelectedPeriodeId('');
+        await fetchPeriode();
+      } else {
+        showNotif('error', data.message);
+      }
+    } catch (err: any) {
+      showNotif('error', err.message);
     }
   };
 
@@ -469,10 +543,10 @@ const RpjmdRenstraPage: React.FC = () => {
               <Building2 className="w-3.5 h-3.5 text-white" /> Modul Perencanaan 5 Tahunan
             </div>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-white drop-shadow-sm">
-              RPJMD & Renstra Perangkat Daerah
+              RPJMD (Rencana Pembangunan Jangka Menengah Daerah)
             </h1>
             <p className="text-white/90 text-sm font-medium leading-relaxed max-w-3xl">
-              Integrasi dokumen perencanaan 5 tahunan daerah dengan kerangka target kinerja dan penganggaran ($T_1 - T_5$) Perangkat Daerah.
+              Dokumen perencanaan pembangunan daerah untuk periode 5 (lima) tahun sebagai penjabaran visi, misi, tujuan, dan sasaran kepala daerah yang selaras dengan RPJPD.
             </p>
           </div>
 
@@ -495,51 +569,19 @@ const RpjmdRenstraPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-            </div>
-
-            {/* Instansi Switcher */}
-            <div className="bg-black/20 border border-white/30 rounded-xl px-3.5 py-2 flex items-center gap-2.5 shadow-sm">
-              <Building2 className="w-4 h-4 text-white shrink-0" />
-              <div className="flex flex-col">
-                <span className="text-[9px] font-extrabold uppercase text-white/80 tracking-wider">Perangkat Daerah</span>
-                <select
-                  value={selectedInstansiId}
-                  onChange={(e) => setSelectedInstansiId(Number(e.target.value))}
-                  className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer max-w-[220px] truncate pr-1"
-                >
-                  {instansiList.map(inst => (
-                    <option key={inst.id} value={inst.id} className="bg-slate-900 text-white font-medium">
-                      {inst.singkatan || inst.nama_instansi}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resetPeriodeForm();
+                  setPeriodeModalOpen(true);
+                }}
+                title="Tambah / Kelola Periode RPJMD"
+                className="ml-1 p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
-        </div>
-
-        {/* Tab Selection */}
-        <div className="relative z-10 flex items-center gap-3 mt-6 pt-5 border-t border-white/30">
-          <button
-            onClick={() => setActiveTab('rpjmd')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all shadow-md ${
-              activeTab === 'rpjmd'
-                ? 'bg-white text-indigo-600 font-black shadow-lg ring-2 ring-white/50'
-                : 'bg-black/20 text-white hover:bg-black/30 border border-white/30'
-            }`}
-          >
-            <FileText className="w-4 h-4" /> RPJMD (Tingkat Daerah)
-          </button>
-          <button
-            onClick={() => setActiveTab('renstra')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all shadow-md ${
-              activeTab === 'renstra'
-                ? 'bg-white text-indigo-600 font-black shadow-lg ring-2 ring-white/50'
-                : 'bg-black/20 text-white hover:bg-black/30 border border-white/30'
-            }`}
-          >
-            <Building2 className="w-4 h-4" /> Renstra Perangkat Daerah (5 Tahunan OPD)
-          </button>
         </div>
       </div>
 
@@ -1419,6 +1461,147 @@ const RpjmdRenstraPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal Kelola Periode RPJMD (2 Panel via Portal) */}
+      {periodeModalOpen && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div className="p-5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-indigo-500" />
+                <h3 className="font-black text-base text-slate-800 dark:text-slate-100">Kelola Periode RPJMD (5 Tahunan)</h3>
+              </div>
+              <button onClick={() => setPeriodeModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">✕</button>
+            </div>
+
+            <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 max-h-[82vh] overflow-y-auto text-xs">
+              {/* Panel Kiri: Daftar Periode Tersedia */}
+              <div className="md:col-span-6 flex flex-col gap-2.5 md:border-r md:border-slate-200 dark:md:border-slate-700 md:pr-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Daftar Periode Terdaftar ({periodeList.length})</span>
+                </div>
+                <div className="space-y-2 overflow-y-auto max-h-[55vh] pr-1">
+                  {periodeList.map(p => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between p-3 rounded-xl border transition ${
+                        periodeForm.id === p.id
+                          ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-600 dark:bg-indigo-950/30'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${p.is_active ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}`}>
+                          {p.is_active ? 'Aktif' : 'Arsip'}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            Tahun {p.tahun_awal} – {p.tahun_akhir}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0 ml-2">
+                        <button
+                          type="button"
+                          onClick={() => setPeriodeForm({
+                            id: p.id,
+                            tahun_awal: p.tahun_awal,
+                            tahun_akhir: p.tahun_akhir,
+                            is_active: Boolean(p.is_active)
+                          })}
+                          className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-100 dark:hover:bg-indigo-900/30"
+                          title="Edit Periode"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        {periodeList.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePeriode(p.id)}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-900/30"
+                            title="Hapus Periode"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Panel Kanan: Form Tambah / Edit Periode */}
+              <div className="md:col-span-6">
+                <form onSubmit={handleSavePeriode} className="p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3.5 h-full flex flex-col justify-between">
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-black text-sm text-indigo-700 dark:text-indigo-300">
+                        {periodeForm.id ? 'Edit Periode RPJMD' : 'Tambah Periode RPJMD Baru'}
+                      </span>
+                      {periodeForm.id && (
+                        <button type="button" onClick={resetPeriodeForm} className="text-[11px] font-bold text-indigo-600 hover:underline">
+                          + Mode Tambah Baru
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="font-bold text-slate-500 block mb-1">Tahun Awal (T1)</label>
+                        <input
+                          type="number"
+                          required
+                          value={periodeForm.tahun_awal || ''}
+                          onChange={e => {
+                            const awal = Number(e.target.value);
+                            setPeriodeForm({
+                              ...periodeForm,
+                              tahun_awal: awal,
+                              tahun_akhir: awal ? awal + 4 : periodeForm.tahun_akhir
+                            });
+                          }}
+                          className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-500 block mb-1">Tahun Akhir (T5)</label>
+                        <input
+                          type="number"
+                          required
+                          value={periodeForm.tahun_akhir || ''}
+                          onChange={e => setPeriodeForm({ ...periodeForm, tahun_akhir: Number(e.target.value) })}
+                          className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(periodeForm.is_active)}
+                        onChange={e => setPeriodeForm({ ...periodeForm, is_active: e.target.checked })}
+                        className="rounded border-slate-300"
+                      />
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">Jadikan sebagai periode aktif utama</span>
+                    </label>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-indigo-200/60 dark:border-indigo-800/40">
+                    <button type="button" onClick={() => setPeriodeModalOpen(false)} className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">
+                      Tutup
+                    </button>
+                    <button type="submit" className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5">
+                      <Save className="w-3.5 h-3.5" />
+                      {periodeForm.id ? 'Simpan Perubahan' : 'Tambah Periode'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
     </div>
