@@ -43,7 +43,14 @@ const QuickAccessPage = () => {
   const [data, setData] = useState<AplikasiItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedBidangId, setSelectedBidangId] = useState<number | 'ALL' | 'MY_BIDANG' | 'PERSONAL'>('MY_BIDANG');
+  const [selectedBidangId, setSelectedBidangId] = useState<number | 'ALL' | 'MY_BIDANG' | 'PERSONAL'>(() => {
+    const savedTab = sessionStorage.getItem('quick_access_active_tab');
+    if (savedTab === 'PERSONAL' || savedTab === 'MY_BIDANG' || savedTab === 'ALL') {
+      sessionStorage.removeItem('quick_access_active_tab');
+      return savedTab;
+    }
+    return 'MY_BIDANG';
+  });
   const [instansiOptions, setInstansiOptions] = useState<any[]>([]);
   const [selectedInstansiId, setSelectedInstansiId] = useState<number | 'ALL'>('ALL');
 
