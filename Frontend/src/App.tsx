@@ -10,6 +10,9 @@ import { BapperidaSymbol, BapperidaCurvesHeader, BatikTopNavBackground, Bapperid
 const MacroDataTable = lazy(() => import('./features/planning/components/MacroDataTable'));
 const RecentNotesTable = lazy(() => import('./features/system/components/RecentNotesTable'));
 const WorkLinksTable = lazy(() => import('./features/system/components/WorkLinksTable'));
+const SharedWithMeCard = lazy(() => import('./features/system/components/SharedWithMeCard'));
+import { QafShareModal } from './components/shared/QafShareModal';
+import { resolveSharedItemUrl } from './features/system/components/SharedWithMeCard';
 const MasterTahun = lazy(() => import('./features/regional/components/MasterTahun'));
 const MasterTematik = lazy(() => import('./features/planning/components/MasterTematik'));
 const MasterAplikasiExternal = lazy(() => import('./features/system/components/MasterAplikasiExternal'));
@@ -121,6 +124,14 @@ export default function App() {
     return idParam ? Number(idParam) : undefined;
   });
   const [isInboxOpen, setIsInboxOpen] = useState(false);
+  const [deepLinkItem, setDeepLinkItem] = useState<{
+    item_type: string;
+    id: number;
+    title: string;
+    url?: string | null;
+    action_page?: string | null;
+    keterangan?: string | null;
+  } | null>(null);
   const [generatedPages, setGeneratedPages] = useState<{ title: string, slug: string, table_name: string }[]>([]);
   const [allowedActionPages, setAllowedActionPages] = useState<string[]>([]);
   const [isLoadingAccess, setIsLoadingAccess] = useState(true);
@@ -169,6 +180,34 @@ export default function App() {
       };
       window.addEventListener('samp-todo-summary-updated', handleTodoSummary);
       return () => window.removeEventListener('samp-todo-summary-updated', handleTodoSummary);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const sp = new URLSearchParams(window.location.search);
+    const shareType = sp.get('share_type');
+    const shareId = sp.get('share_id');
+    if (shareType && shareId) {
+      api.qafShare
+        .resolve(shareType, shareId)
+        .then(res => {
+          if (res?.success && res.data) {
+            if ((res.data.item_type === 'menu' || res.data.item_type === 'rpjmd') && res.data.action_page) {
+              setCurrentPage(res.data.action_page);
+            } else {
+              setDeepLinkItem(res.data);
+            }
+          }
+        })
+        .catch(err => console.error('Failed to resolve share deep-link:', err))
+        .finally(() => {
+          sp.delete('share_type');
+          sp.delete('share_id');
+          const nextSearch = sp.toString();
+          const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', nextUrl);
+        });
     }
   }, [isAuthenticated]);
 
@@ -534,12 +573,15 @@ export default function App() {
                   </div>
                 </div>
 
-              {/* Middle Section: Unified Quick Access & Work Links Directory */}
+              {/* Middle Section: Unified Quick Access, Shared With Me & Work Links Directory */}
               <div className="grid grid-cols-12 gap-6 mb-6">
-                <div className="col-span-12 lg:col-span-5">
+                <div className="col-span-12 lg:col-span-4">
                   <UnifiedQuickAccessCard />
                 </div>
-                <div className="col-span-12 lg:col-span-7">
+                <div className="col-span-12 lg:col-span-3">
+                  <SharedWithMeCard />
+                </div>
+                <div className="col-span-12 lg:col-span-5">
                   <WorkLinksTable />
                 </div>
               </div>
@@ -835,6 +877,65 @@ export default function App() {
         <Suspense fallback={null}>
           <ApprovalInboxModal isOpen={isInboxOpen} onClose={() => setIsInboxOpen(false)} />
         </Suspense>
+        <QafShareModal />
+        {deepLinkItem && (
+          <div
+            className="fixed inset-0 z-[100020] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setDeepLinkItem(null)}
+          >
+            <div
+              className="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    {deepLinkItem.item_type === 'dokumen' ? <Icons.FileText size={18} /> : <Icons.Link size={18} />}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 block">
+                      Tautan Dibagikan
+                    </span>
+                    <h3 className="text-sm font-black text-slate-800 truncate">{deepLinkItem.title}</h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeepLinkItem(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <Icons.X size={16} />
+                </button>
+              </div>
+              {deepLinkItem.keterangan && (
+                <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                  {deepLinkItem.keterangan}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeepLinkItem(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = resolveSharedItemUrl(deepLinkItem.item_type, deepLinkItem.url);
+                    if (target) window.open(target, '_blank', 'noopener,noreferrer');
+                    setDeepLinkItem(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icons.ExternalLink size={13} />
+                  <span>{deepLinkItem.item_type === 'dokumen' ? 'Buka / Unduh File' : 'Buka Link'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <MobileBottomNav
           currentPage={currentPage}
           onNavigate={(page) => {

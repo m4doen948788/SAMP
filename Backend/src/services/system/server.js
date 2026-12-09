@@ -35,6 +35,8 @@ const qrRoutes = require('../../modules/system/routes/qrRoutes');
 const convertRoutes = require('../../modules/system/routes/convertRoutes');
 const todoRoutes = require('../../modules/system/routes/todoRoutes');
 const dashboardSearchRoutes = require('../../modules/system/routes/dashboardSearchRoutes');
+const qafShareRoutes = require('../../modules/system/routes/qafShareRoutes');
+const db = require('../../config/db');
 
 
 // Public
@@ -57,7 +59,29 @@ app.use('/api/app-settings', appSettingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/nayaxa', nayaxaRoutes);
 app.use('/api/dashboard', dashboardSearchRoutes);
+app.use('/api/qaf-share', qafShareRoutes);
 
-app.listen(PORT, '0.0.0.0', () => {
+app.listen(PORT, '0.0.0.0', async () => {
   console.log(`\n⚙️ System & AI Service is running on port ${PORT}`);
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS qaf_shared_items (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        item_type VARCHAR(32) NOT NULL,
+        item_id INT NOT NULL,
+        item_title VARCHAR(255) NOT NULL,
+        item_url TEXT NULL,
+        shared_by INT NOT NULL,
+        target_type ENUM('user', 'bidang') NOT NULL,
+        target_id INT NOT NULL,
+        note TEXT NULL,
+        is_read TINYINT(1) DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_qaf_share_target (target_type, target_id, created_at),
+        INDEX idx_qaf_share_sender (shared_by)
+      )
+    `);
+  } catch (err) {
+    console.error('Failed to ensure qaf_shared_items table:', err.message);
+  }
 });

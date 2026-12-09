@@ -5,6 +5,7 @@ import { Edit2, Trash2, X, Check, ExternalLink, Link2, Layers, ChevronDown, Chev
 import { useLabels } from '@/src/contexts/LabelContext';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
+import { openQafShareModal } from '@/src/components/shared/QafShareModal';
 import { BaseDataTable } from '@/src/features/common/components/BaseDataTable';
 
 interface AplikasiItem {
@@ -1299,6 +1300,15 @@ const MasterAplikasiExternal = () => {
           setSkpMappingYear(2026);
           setSkpMappingMonth(new Date().getMonth() + 1);
           setSkpMappingButir('PENGELOLAAN DOKUMEN DAN TEKNOLOGI INFORMASI');
+        }}
+        onShare={() => {
+          setActiveBalloonId(null);
+          openQafShareModal({
+            itemType: 'link',
+            itemId: Number(activeItem.id),
+            title: activeItem.nama_aplikasi,
+            url: activeItem.url,
+          });
         }}
       />
     )}

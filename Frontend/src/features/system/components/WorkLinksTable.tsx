@@ -4,6 +4,7 @@ import { Link as LinkIcon, ExternalLink, Sparkles, Layers, Info, Building2, Filt
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
+import { openQafShareModal } from '@/src/components/shared/QafShareModal';
 
 interface AplikasiItem {
   id: number;
@@ -39,7 +40,32 @@ const WorkLinksTable = () => {
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [showSearch, setShowSearch] = useState<boolean>(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>(() => {
+    if (typeof window === 'undefined') return 'table';
+    const saved = localStorage.getItem('qaf_view_mode_direktori_link');
+    if (saved === 'grid' || saved === 'table') return saved;
+    const isPwaOrMobile = window.innerWidth < 640 || window.matchMedia('(display-mode: standalone)').matches;
+    return isPwaOrMobile ? 'grid' : 'table';
+  });
+  const handleChangeViewMode = (mode: 'table' | 'grid') => {
+    setViewMode(mode);
+    localStorage.setItem('qaf_view_mode_direktori_link', mode);
+  };
+
+  useEffect(() => {
+    if (!showSearch) return;
+    setTimeout(() => searchInputRef.current?.focus(), 30);
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setShowSearch(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showSearch]);
 
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   useEffect(() => {
@@ -84,7 +110,7 @@ const WorkLinksTable = () => {
     };
   }, []);
 
-  const itemsPerPage = viewMode === 'grid' ? 6 : (isMobile ? 6 : 7);
+  const itemsPerPage = viewMode === 'grid' ? 9 : (isMobile ? 6 : 7);
 
   // QAF Balloon Menu States
   const [activeBalloonId, setActiveBalloonId] = useState<number | null>(null);
@@ -493,7 +519,7 @@ const WorkLinksTable = () => {
   };
 
   return (
-    <div className="card-modern h-full lg:h-[450px] flex flex-col group/card justify-between overflow-hidden shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300">
+    <div className={`card-modern h-full lg:h-[430px] flex flex-col group/card justify-between shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300 ${showSearch ? 'overflow-visible relative z-30' : 'overflow-hidden'}`}>
       <div className="flex flex-col gap-2.5 px-4 sm:px-6 py-3 border-b border-slate-100/80 bg-white group-hover/card:bg-slate-50/50 transition-colors shrink-0">
         {/* Top Header Row: Title on Left, Controls (Switcher & Buttons) on Right — Sejajar seperti Agenda & Kegiatan */}
         <div className="flex items-center justify-between gap-2 w-full">
@@ -560,21 +586,11 @@ const WorkLinksTable = () => {
               )}
             </div>
 
-            {/* View Mode Toggle Switcher */}
+            {/* View Mode Toggle Switcher: Grid first, List second (matching Akses Cepat) */}
             <div className="flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-xl border border-slate-200/60 shrink-0">
               <button
                 type="button"
-                onClick={() => setViewMode('table')}
-                className={`p-1 sm:p-1.5 rounded-lg transition-all cursor-pointer ${
-                  viewMode === 'table' ? 'bg-white text-slate-800 shadow-2xs font-bold' : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title="Tampilan Tabel"
-              >
-                <List size={12} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('grid')}
+                onClick={() => handleChangeViewMode('grid')}
                 className={`p-1 sm:p-1.5 rounded-lg transition-all cursor-pointer ${
                   viewMode === 'grid' ? 'bg-white text-slate-800 shadow-2xs font-bold' : 'text-slate-400 hover:text-slate-700'
                 }`}
@@ -582,42 +598,95 @@ const WorkLinksTable = () => {
               >
                 <LayoutGrid size={12} />
               </button>
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode('table')}
+                className={`p-1 sm:p-1.5 rounded-lg transition-all cursor-pointer ${
+                  viewMode === 'table' ? 'bg-white text-slate-800 shadow-2xs font-bold' : 'text-slate-400 hover:text-slate-700'
+                }`}
+                title="Tampilan Tabel"
+              >
+                <List size={12} />
+              </button>
             </div>
 
-            {/* Tombol Input Baru */}
+            {/* Tombol Input Baru (+ saja seperti Agenda & Kegiatan) */}
             <button
               onClick={handleInputBaru}
-              className="px-2.5 sm:px-3 py-1.5 text-[10px] font-extrabold text-white rounded-xl hover:brightness-95 hover:shadow-lg hover:shadow-slate-200/30 transition-all uppercase tracking-wider cursor-pointer whitespace-nowrap shadow-xs shrink-0 flex items-center justify-center gap-1"
+              className="w-8 h-8 text-[10px] font-extrabold text-white rounded-xl hover:brightness-95 hover:shadow-lg hover:shadow-slate-200/30 transition-all uppercase tracking-wider cursor-pointer whitespace-nowrap shadow-xs shrink-0 flex items-center justify-center"
               style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
               title="Input Baru"
               aria-label="Input Baru"
             >
-              <Plus size={13} strokeWidth={2.5} className="shrink-0" />
-              <span className="hidden sm:inline font-black">Baru</span>
+              <Plus size={15} strokeWidth={2.5} className="shrink-0" />
             </button>
-          </div>
-        </div>
 
-        {/* Search Bar Row: Full width on mobile, right-aligned on desktop */}
-        <div className="relative w-full sm:w-64 sm:ml-auto">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari tautan / aplikasi..."
-            className="w-full pl-8 pr-7 py-1 text-[11px] font-medium bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200/90 focus:border-blue-400 rounded-xl outline-none transition-all placeholder:text-slate-400 text-slate-700 shadow-2xs"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-              title="Bersihkan pencarian"
-            >
-              <X size={12} />
-            </button>
-          )}
+            {/* Floating Search Button & Popover (sebelah kanan tombol +Baru) */}
+            <div className="relative" ref={searchRef}>
+              <button
+                type="button"
+                onClick={() => setShowSearch(prev => !prev)}
+                className={`relative p-1.5 rounded-xl transition-all cursor-pointer border ${
+                  showSearch || searchQuery.trim()
+                    ? 'bg-blue-50 text-blue-600 border-blue-200 shadow-2xs'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100 border-transparent'
+                }`}
+                title="Cari tautan / aplikasi"
+                aria-label="Cari tautan / aplikasi"
+              >
+                <Search size={14} />
+                {searchQuery.trim() && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
+                )}
+              </button>
+
+              {showSearch && (
+                <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="relative">
+                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setShowSearch(false);
+                      }}
+                      placeholder="Cari tautan / aplikasi..."
+                      className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-700 placeholder:text-slate-400"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus();
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        title="Bersihkan pencarian"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[10.5px] text-slate-400 px-0.5">
+                    <span>
+                      {searchQuery.trim()
+                        ? `Menampilkan ${filteredLinks.length} dari ${links.length} link`
+                        : 'Ketik nama aplikasi, sumber, atau keterangan'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowSearch(false)}
+                      className="font-bold text-slate-500 hover:text-slate-700 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
       
@@ -809,7 +878,7 @@ const WorkLinksTable = () => {
             </div>
           ) : (
             /* ================= GRID / TILES VIEW ================= */
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+            <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 ${paginatedLinks.length > 6 ? 'h-full auto-rows-fr' : 'content-start'}`}>
               {paginatedLinks.map((link, idx) => {
                 const actualIdx = (currentPage - 1) * itemsPerPage + idx;
                 const appBadge = getAppBadge(link.nama_aplikasi, actualIdx);
@@ -952,6 +1021,15 @@ const WorkLinksTable = () => {
             }
           }}
           onMakeSkp={undefined} // Hide/omit SKP option in WorkLinksTable
+          onShare={() => {
+            setActiveBalloonId(null);
+            openQafShareModal({
+              itemType: 'link',
+              itemId: Number(activeItem.id),
+              title: activeItem.nama_aplikasi,
+              url: activeItem.url,
+            });
+          }}
         />
       )}
     </div>

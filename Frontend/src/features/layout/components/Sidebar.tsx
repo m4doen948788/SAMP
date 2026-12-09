@@ -4,6 +4,7 @@ import * as Icons from 'lucide-react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
+import { openQafShareModal } from '@/src/components/shared/QafShareModal';
 import { BapperidaSymbol, BapperidaCurvesHeader, BapperidaSilhouetteWatermark } from '@/src/components/shared/BapperidaBrand';
 
 interface MenuItem {
@@ -472,6 +473,15 @@ const Sidebar = ({ onNavigate, isOpen, onClose, currentPage }: {
             onToggleBidang={isBidangAuthority ? handleToggleBidang : undefined}
             copyTitle={isExternalApp ? undefined : "Salin Link Publik tidak tersedia untuk navigasi menu"}
             skpTitle={isExternalApp ? undefined : "Jadikan SKP tidak tersedia untuk navigasi menu"}
+            onShare={() => {
+              setIsOpen(false);
+              openQafShareModal({
+                itemType: isExternalApp && item.aplikasi_external_id ? 'link' : 'menu',
+                itemId: Number(isExternalApp && item.aplikasi_external_id ? item.aplikasi_external_id : item.id),
+                title: item.nama_aplikasi || item.nama_menu,
+                url: isExternalApp ? item.aplikasi_url || null : null,
+              });
+            }}
           />
         )}
       </>

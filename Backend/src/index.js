@@ -96,6 +96,7 @@ const convertRoutes = require('./modules/system/routes/convertRoutes');
 const todoRoutes = require('./modules/system/routes/todoRoutes');
 const kksRoutes = require('./modules/kks/routes/kksRoutes');
 const dashboardSearchRoutes = require('./modules/system/routes/dashboardSearchRoutes');
+const qafShareRoutes = require('./modules/system/routes/qafShareRoutes');
 
 
 
@@ -219,6 +220,7 @@ app.use('/api/notulen-templates', notulenTemplateRoutes);
 app.use('/api/skp', skpRoutes);
 app.use('/api/nayaxa', require('./modules/ai/routes/nayaxaRoutes'));
 app.use('/api/dashboard', dashboardSearchRoutes);
+app.use('/api/qaf-share', qafShareRoutes);
 
 
 const { startCleanupScheduler } = require('./modules/correspondence/services/cleanupService');
@@ -300,6 +302,29 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
       }
     } catch (migErr) {
       console.error('Failed to run schema updates for kelola_menu QA columns:', migErr.message);
+    }
+
+    // Ensure qaf_shared_items table exists
+    try {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS qaf_shared_items (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          item_type VARCHAR(32) NOT NULL,
+          item_id INT NOT NULL,
+          item_title VARCHAR(255) NOT NULL,
+          item_url TEXT NULL,
+          shared_by INT NOT NULL,
+          target_type ENUM('user', 'bidang') NOT NULL,
+          target_id INT NOT NULL,
+          note TEXT NULL,
+          is_read TINYINT(1) DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_qaf_share_target (target_type, target_id, created_at),
+          INDEX idx_qaf_share_sender (shared_by)
+        )
+      `);
+    } catch (migErr) {
+      console.error('Failed to ensure qaf_shared_items table:', migErr.message);
     }
 
     // Add urutan column to user_qa_personal if not exist

@@ -35,6 +35,10 @@ interface QafPopoverProps {
   // Option 5: Jadikan SKP / Catatan
   onMakeSkp?: () => void;
   skpTitle?: string;
+
+  // Option 6: Bagikan (Share Internal + Deep-Link)
+  onShare?: () => void;
+  shareTitle?: string;
 }
 
 export const QafPopover: React.FC<QafPopoverProps> = ({
@@ -65,6 +69,9 @@ export const QafPopover: React.FC<QafPopoverProps> = ({
 
   onMakeSkp,
   skpTitle,
+
+  onShare,
+  shareTitle,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [showSubmenu, setShowSubmenu] = useState(false);
@@ -324,6 +331,21 @@ export const QafPopover: React.FC<QafPopoverProps> = ({
             <span>Jadikan SKP / Catatan</span>
           </div>
         )
+      )}
+      {/* 4. Bagikan (Share) */}
+      {onShare && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onShare();
+          }}
+          className="w-full text-left px-2.5 py-1.5 text-[10px] font-bold hover:bg-black/5 dark:hover:bg-white/10 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+          title={shareTitle || 'Bagikan ke Pegawai / Bidang atau Salin Deep-Link'}
+        >
+          <Icons.Share2 size={12} className="opacity-70" />
+          <span>Bagikan (Share)</span>
+        </button>
       )}
     </div>,
     document.body

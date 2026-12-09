@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Loader2, Clock, X, Building2, Layers, FileText, Eye, CalendarDays, FileEdit, Filter, ExternalLink, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Calendar, Loader2, Clock, X, Building2, Layers, FileText, Eye, CalendarDays, FileEdit, Filter, ExternalLink, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
@@ -35,6 +35,22 @@ const RecentNotesTable = () => {
     const [loading, setLoading] = useState(true);
     const [scope, setScope] = useState<'bidang' | 'all'>('bidang');
     const [currentPage, setCurrentPage] = useState<number>(1);
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const [showSearch, setShowSearch] = useState<boolean>(false);
+    const searchRef = useRef<HTMLDivElement>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (!showSearch) return;
+        setTimeout(() => searchInputRef.current?.focus(), 30);
+        const handleClickOutside = (e: MouseEvent) => {
+            if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+                setShowSearch(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [showSearch]);
 
     const [isMobile, setIsMobile] = useState(() => {
         if (typeof window === 'undefined') return false;
@@ -53,13 +69,25 @@ const RecentNotesTable = () => {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [scope, itemsPerPage]);
+    }, [scope, itemsPerPage, searchQuery]);
 
-    const totalPages = Math.ceil(activities.length / itemsPerPage) || 1;
+    const filteredActivities = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return activities;
+        return activities.filter(a =>
+            (a.nama_kegiatan || '').toLowerCase().includes(q) ||
+            (a.instansi_penyelenggara || '').toLowerCase().includes(q) ||
+            (a.bidang_singkatan || '').toLowerCase().includes(q) ||
+            (a.bidang_nama || '').toLowerCase().includes(q) ||
+            (a.tanggal || '').toLowerCase().includes(q)
+        );
+    }, [activities, searchQuery]);
+
+    const totalPages = Math.ceil(filteredActivities.length / itemsPerPage) || 1;
     const paginatedActivities = useMemo(() => {
         const start = (currentPage - 1) * itemsPerPage;
-        return activities.slice(start, start + itemsPerPage);
-    }, [activities, currentPage, itemsPerPage]);
+        return filteredActivities.slice(start, start + itemsPerPage);
+    }, [filteredActivities, currentPage, itemsPerPage]);
     const [viewedDoc, setViewedDoc] = useState<{ path: string, name: string, is_private?: number | boolean, uploaded_by?: number, kegiatan_id?: number, dokumen_id?: number } | null>(null);
     const [masterInstansiDaerahList, setMasterInstansiDaerahList] = useState<any[]>([]);
     const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
@@ -425,7 +453,7 @@ const RecentNotesTable = () => {
     };
 
     return (
-        <div className="card-modern h-full lg:h-[510px] flex flex-col group/card justify-between overflow-hidden shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300">
+        <div className={`card-modern h-full lg:h-[510px] flex flex-col group/card justify-between shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300 ${showSearch ? 'overflow-visible relative z-30' : 'overflow-hidden'}`}>
             <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100/80 bg-white group-hover/card:bg-slate-50/50 transition-colors shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                     <div 
@@ -497,6 +525,72 @@ const RecentNotesTable = () => {
                         <Plus size={15} strokeWidth={2.5} className="shrink-0" />
                         {!isSidebarOpen && <span className="hidden xl:inline">Upload & Input</span>}
                     </button>
+
+                    {/* Floating Search Button & Popover */}
+                    <div className="relative" ref={searchRef}>
+                        <button
+                            type="button"
+                            onClick={() => setShowSearch(prev => !prev)}
+                            className={`relative p-1.5 rounded-xl transition-all cursor-pointer border ${
+                                showSearch || searchQuery.trim()
+                                    ? 'bg-blue-50 text-blue-600 border-blue-200 shadow-2xs'
+                                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100 border-transparent'
+                            }`}
+                            title="Cari agenda & kegiatan"
+                            aria-label="Cari agenda & kegiatan"
+                        >
+                            <Search size={14} />
+                            {searchQuery.trim() && (
+                                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
+                            )}
+                        </button>
+
+                        {showSearch && (
+                            <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                                <div className="relative">
+                                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                                    <input
+                                        ref={searchInputRef}
+                                        type="text"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setShowSearch(false);
+                                        }}
+                                        placeholder="Cari nama kegiatan, instansi, bidang..."
+                                        className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-700 placeholder:text-slate-400"
+                                    />
+                                    {searchQuery && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSearchQuery('');
+                                                searchInputRef.current?.focus();
+                                            }}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                            title="Bersihkan pencarian"
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="mt-2 flex items-center justify-between text-[10.5px] text-slate-400 px-0.5">
+                                    <span>
+                                        {searchQuery.trim()
+                                            ? `Menampilkan ${filteredActivities.length} dari ${activities.length} kegiatan`
+                                            : 'Ketik nama kegiatan, instansi, atau bidang'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSearch(false)}
+                                        className="font-bold text-slate-500 hover:text-slate-700 cursor-pointer"
+                                    >
+                                        Tutup
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -506,7 +600,7 @@ const RecentNotesTable = () => {
                         <Loader2 size={24} className="animate-spin" style={{ color: 'var(--theme-color-1, #0097fe)' }} />
                         <span className="text-[11px] font-bold animate-pulse text-slate-500">Memuat agenda kegiatan...</span>
                     </div>
-                ) : activities.length === 0 ? (
+                ) : filteredActivities.length === 0 ? (
                     <div className="h-full rounded-2xl border border-slate-100 flex flex-col items-center justify-center gap-2 text-slate-400 bg-white">
                         <div 
                             className="w-12 h-12 rounded-2xl flex items-center justify-center mb-1"
@@ -601,11 +695,9 @@ const RecentNotesTable = () => {
                                                     </div>
                                                     <div className="2xl:hidden mt-0.5 flex items-center">
                                                         <span
-                                                            className="px-1.5 py-0.2 rounded text-[9.5px] font-semibold truncate max-w-full border"
+                                                            className="text-[9.5px] font-semibold truncate max-w-full"
                                                             style={{
-                                                                backgroundColor: instansi.isFallback ? '#f8fafc' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)',
                                                                 color: instansi.isFallback ? '#64748b' : 'var(--theme-color-1, #0097fe)',
-                                                                borderColor: instansi.isFallback ? '#e2e8f0' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 22%, #e2e8f0)'
                                                             }}
                                                             title={instansi.tooltip}
                                                         >
@@ -621,11 +713,9 @@ const RecentNotesTable = () => {
                                                     ) : (
                                                         <button 
                                                             onClick={(e) => openNotulensi(e, kegiatan)} 
-                                                            className="inline-flex items-center gap-1 justify-center font-black px-2 py-0.5 rounded-lg transition-all duration-200 text-[9.5px] tracking-wider cursor-pointer whitespace-nowrap shadow-2xs hover:brightness-95 active:scale-95"
+                                                            className="inline-flex items-center gap-1 justify-center font-black transition-all duration-200 text-[9.5px] tracking-wider cursor-pointer whitespace-nowrap hover:underline active:scale-95"
                                                             style={{
-                                                                backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 12%, #ffffff)',
                                                                 color: 'var(--theme-color-1, #0097fe)',
-                                                                border: '1px solid color-mix(in srgb, var(--theme-color-1, #0097fe) 25%, transparent)'
                                                             }}
                                                             title="Lihat dokumen notulensi"
                                                         >
@@ -638,11 +728,9 @@ const RecentNotesTable = () => {
                                                 {/* Instansi (Kolom terpisah khusus layar >= 2xl) */}
                                                 <td className="hidden 2xl:table-cell py-1.5 px-3">
                                                     <span 
-                                                        className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-help truncate block max-w-[110px] text-center border"
+                                                        className="text-[10px] font-bold transition-all cursor-help truncate block max-w-[110px] text-center"
                                                         style={{
-                                                            backgroundColor: instansi.isFallback ? '#f8fafc' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)',
                                                             color: instansi.isFallback ? '#64748b' : 'var(--theme-color-1, #0097fe)',
-                                                            borderColor: instansi.isFallback ? '#e2e8f0' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 22%, #e2e8f0)'
                                                         }}
                                                         title={instansi.tooltip}
                                                     >
@@ -707,15 +795,13 @@ const RecentNotesTable = () => {
                                                 {kegiatan.nama_kegiatan}
                                             </div>
 
-                                            {/* Metadata chips */}
-                                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                                {/* Instansi Pill - casing preserved */}
+                                            {/* Metadata */}
+                                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                                                {/* Instansi - casing preserved */}
                                                 <span 
-                                                    className="inline-flex items-center px-1.5 py-0.2 rounded text-[9.5px] font-semibold border max-w-[130px] truncate"
+                                                    className="inline-flex items-center text-[9.5px] font-semibold max-w-[130px] truncate"
                                                     style={{
-                                                        backgroundColor: instansi.isFallback ? '#f8fafc' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 6%, #ffffff)',
                                                         color: instansi.isFallback ? '#64748b' : 'var(--theme-color-1, #0097fe)',
-                                                        borderColor: instansi.isFallback ? '#e2e8f0' : 'color-mix(in srgb, var(--theme-color-1, #0097fe) 20%, #e2e8f0)'
                                                     }}
                                                     title={instansi.tooltip}
                                                 >
@@ -726,11 +812,9 @@ const RecentNotesTable = () => {
                                                 {docs.length > 0 && (
                                                     <button
                                                         onClick={(e) => openNotulensi(e, kegiatan)}
-                                                        className="inline-flex items-center gap-1 font-bold px-1.5 py-0.2 rounded text-[9.5px] transition-all cursor-pointer shadow-2xs hover:brightness-95 active:scale-95"
+                                                        className="inline-flex items-center gap-1 font-bold text-[9.5px] transition-all cursor-pointer hover:underline active:scale-95"
                                                         style={{
-                                                            backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 12%, #ffffff)',
                                                             color: 'var(--theme-color-1, #0097fe)',
-                                                            border: '1px solid color-mix(in srgb, var(--theme-color-1, #0097fe) 25%, transparent)'
                                                         }}
                                                     >
                                                         <FileText size={9} strokeWidth={2.3} />
@@ -750,7 +834,7 @@ const RecentNotesTable = () => {
             {/* Pagination Navigation Footer */}
             <div className="px-4 sm:px-5 py-2 border-t border-slate-100 bg-white flex items-center justify-between shrink-0">
                 <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-                    Menampilkan {activities.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} - {Math.min(currentPage * itemsPerPage, activities.length)} dari {activities.length} kegiatan
+                    Menampilkan {filteredActivities.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} - {Math.min(currentPage * itemsPerPage, filteredActivities.length)} dari {filteredActivities.length} kegiatan
                 </span>
                 <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-600">

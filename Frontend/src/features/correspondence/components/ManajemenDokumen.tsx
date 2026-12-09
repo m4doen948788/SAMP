@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
+import { openQafShareModal } from '@/src/components/shared/QafShareModal';
 import { 
     FileText, 
     FileSpreadsheet,
@@ -1319,6 +1320,16 @@ export default function ManajemenDokumen() {
                                                                                  const manuals = getManualItemsForBidang(bid, 2026);
                                                                                  const firstItem = subs.length > 0 ? subs[0].name : (manuals.length > 0 ? manuals[0] : '');
                                                                                  setSkpMappingButir(firstItem);
+                                                                             }}
+                                                                             onShare={() => {
+                                                                                 setActiveBalloonDocId(null);
+                                                                                 setBalloonPos(null);
+                                                                                 openQafShareModal({
+                                                                                     itemType: 'dokumen',
+                                                                                     itemId: Number(doc.id),
+                                                                                     title: doc.nama_file,
+                                                                                     url: doc.path || null,
+                                                                                 });
                                                                              }}
                                                                          />
                                                                      )}

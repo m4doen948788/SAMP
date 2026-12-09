@@ -5,6 +5,7 @@ import {
   Copy, Zap, BarChart3, Save, RefreshCw, Send, Check, BookOpen
 } from 'lucide-react';
 import { QafPopover } from '../../../components/shared/QafPopover';
+import { openQafShareModal } from '../../../components/shared/QafShareModal';
 
 interface Periode {
   id: number;
@@ -1149,6 +1150,15 @@ const RpjmdRenstraPage: React.FC = () => {
             setQafAnchor(null);
           }}
           skpTitle="Jadikan SKP / Catatan"
+          onShare={() => {
+            openQafShareModal({
+              itemType: 'rpjmd',
+              itemId: Number(qafAnchor.item.id),
+              title: qafAnchor.item.nama_sub_kegiatan || 'Item RPJMD / Renstra',
+              url: `/#rpjmd-renstra?id=${qafAnchor.item.id}`,
+            });
+            setQafAnchor(null);
+          }}
         />
       )}
 

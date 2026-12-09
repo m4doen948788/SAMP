@@ -12,7 +12,9 @@ import {
   Info, 
   Loader2, 
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  Search,
+  X
 } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -38,7 +40,33 @@ interface AplikasiItem {
 export const UnifiedQuickAccessCard: React.FC = () => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'personal' | 'team'>('personal');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    if (typeof window === 'undefined') return 'list';
+    const saved = localStorage.getItem('qaf_view_mode_akses_cepat');
+    if (saved === 'grid' || saved === 'list') return saved;
+    const isPwaOrMobile = window.innerWidth < 640 || window.matchMedia('(display-mode: standalone)').matches;
+    return isPwaOrMobile ? 'grid' : 'list';
+  });
+  const handleChangeViewMode = (mode: 'grid' | 'list') => {
+    setViewMode(mode);
+    localStorage.setItem('qaf_view_mode_akses_cepat', mode);
+  };
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showSearch, setShowSearch] = useState<boolean>(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showSearch) return;
+    setTimeout(() => searchInputRef.current?.focus(), 30);
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setShowSearch(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showSearch]);
   
   // Data states
   const [personalLinks, setPersonalLinks] = useState<AplikasiItem[]>([]);
@@ -60,8 +88,8 @@ export const UnifiedQuickAccessCard: React.FC = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const ITEMS_PER_PAGE_GRID = 6;
-  const ITEMS_PER_PAGE_LIST = 7;
+  const ITEMS_PER_PAGE_GRID = 9;
+  const ITEMS_PER_PAGE_LIST = 9;
   const itemsPerPage = viewMode === 'grid' ? ITEMS_PER_PAGE_GRID : ITEMS_PER_PAGE_LIST;
 
   const userBidangLabel = (user?.bidang_singkatan || user?.bidang_nama || 'Bidang').toUpperCase();
@@ -153,9 +181,22 @@ export const UnifiedQuickAccessCard: React.FC = () => {
   }, [teamLinks, teamScope, user]);
 
   // Paginated Slices
-  const currentActiveList = activeTab === 'personal' ? personalLinks : filteredTeamLinks;
+  const rawActiveList = activeTab === 'personal' ? personalLinks : filteredTeamLinks;
+  const currentActiveList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rawActiveList;
+    return rawActiveList.filter(item =>
+      (item.nama_aplikasi || '').toLowerCase().includes(q) ||
+      (item.keterangan || '').toLowerCase().includes(q)
+    );
+  }, [rawActiveList, searchQuery]);
   const currentPage = activeTab === 'personal' ? personalPage : teamPage;
   const setCurrentPage = activeTab === 'personal' ? setPersonalPage : setTeamPage;
+
+  useEffect(() => {
+    setPersonalPage(1);
+    setTeamPage(1);
+  }, [searchQuery]);
 
   const totalPages = Math.ceil(currentActiveList.length / itemsPerPage) || 1;
   const paginatedItems = useMemo(() => {
@@ -248,7 +289,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
   };
 
   return (
-    <div className="card-modern h-full lg:h-[450px] flex flex-col justify-between overflow-hidden shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300">
+    <div className={`card-modern h-full lg:h-[430px] flex flex-col justify-between shadow-xs border border-slate-100 hover:shadow-md transition-all duration-300 ${showSearch ? 'overflow-visible relative z-30' : 'overflow-hidden'}`}>
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100/80 bg-white shrink-0">
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
@@ -312,7 +353,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
           <div className="flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-xl border border-slate-200/60">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
+              onClick={() => handleChangeViewMode('grid')}
               className={`p-1 sm:p-1.5 rounded-lg transition-all cursor-pointer ${
                 viewMode === 'grid' ? 'bg-white text-slate-800 shadow-2xs font-bold' : 'text-slate-400 hover:text-slate-700'
               }`}
@@ -322,7 +363,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('list')}
+              onClick={() => handleChangeViewMode('list')}
               className={`p-1 sm:p-1.5 rounded-lg transition-all cursor-pointer ${
                 viewMode === 'list' ? 'bg-white text-slate-800 shadow-2xs font-bold' : 'text-slate-400 hover:text-slate-700'
               }`}
@@ -330,6 +371,72 @@ export const UnifiedQuickAccessCard: React.FC = () => {
             >
               <List size={12} />
             </button>
+          </div>
+
+          {/* Search Icon & Popover */}
+          <div className="relative" ref={searchRef}>
+            <button
+              type="button"
+              onClick={() => setShowSearch(prev => !prev)}
+              className={`relative p-1.5 rounded-xl transition-all cursor-pointer border ${
+                showSearch || searchQuery.trim()
+                  ? 'bg-blue-50 text-blue-600 border-blue-200 shadow-2xs'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100 border-transparent'
+              }`}
+              title="Cari di Akses Cepat"
+              aria-label="Cari di Akses Cepat"
+            >
+              <Search size={13} />
+              {searchQuery.trim() && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
+              )}
+            </button>
+
+            {showSearch && (
+              <div className="absolute right-0 top-full mt-2 w-64 sm:w-72 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                <div className="relative">
+                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setShowSearch(false);
+                    }}
+                    placeholder="Cari akses cepat..."
+                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-700 placeholder:text-slate-400"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      title="Bersihkan pencarian"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2 flex items-center justify-between text-[10.5px] text-slate-400 px-0.5">
+                  <span>
+                    {searchQuery.trim()
+                      ? `Menampilkan ${currentActiveList.length} dari ${rawActiveList.length} item`
+                      : 'Ketik nama aplikasi atau keterangan'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSearch(false)}
+                    className="font-bold text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -355,7 +462,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
           </div>
         ) : viewMode === 'grid' ? (
           /* ================= GRID / APP TILES VIEW ================= */
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 ${paginatedItems.length > 6 ? 'h-full auto-rows-fr' : 'content-start'}`}>
             {paginatedItems.map((item, idx) => {
               const badge = getAppIconBadge(item.nama_aplikasi, idx);
               return (
@@ -415,7 +522,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
                   onDragOver={(e) => handleDragOver(e, idx)}
                   onDrop={(e) => handleDrop(e, idx)}
                   onClick={() => handleItemClick(item)}
-                  className={`group px-3 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                  className={`group px-3 py-2 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors cursor-pointer ${
                     draggedIdx === idx ? 'opacity-30 bg-blue-50/50' : ''
                   }`}
                 >

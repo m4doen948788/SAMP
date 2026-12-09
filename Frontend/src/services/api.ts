@@ -847,4 +847,20 @@ export const api = {
     delete: (id: number) => request(`/todos/${id}`, 'DELETE'),
     reorder: (items: { id: number; urutan: number; parent_id?: number | null }[]) => request('/todos/reorder', 'PUT', { items }),
   },
+  qafShare: {
+    create: (data: {
+      item_type: 'link' | 'dokumen' | 'rpjmd' | 'menu';
+      item_id: number;
+      item_title: string;
+      item_url?: string | null;
+      target_user_ids?: number[];
+      target_bidang_ids?: number[];
+      note?: string;
+    }) => request('/qaf-share', 'POST', data),
+    getReceived: () => request('/qaf-share/received'),
+    resolve: (itemType: string, itemId: number | string) =>
+      request(`/qaf-share/resolve?item_type=${encodeURIComponent(itemType)}&item_id=${encodeURIComponent(String(itemId))}`),
+    markRead: (id: number) => request(`/qaf-share/${id}/read`, 'PUT'),
+    remove: (id: number) => request(`/qaf-share/${id}`, 'DELETE'),
+  },
 };
