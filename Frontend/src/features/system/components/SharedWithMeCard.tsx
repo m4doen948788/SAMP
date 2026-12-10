@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, API_URL } from '@/src/services/api';
+import { openFileInNewTab } from '@/src/utils/fileViewer';
 
 export interface SharedItem {
   id: number;
@@ -148,7 +149,7 @@ export const SharedWithMeCard: React.FC = () => {
 
     const targetUrl = resolveSharedItemUrl(item.item_type, item.url);
     if (targetUrl) {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      openFileInNewTab(targetUrl, item.title);
     }
   };
 

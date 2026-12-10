@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { SearchableSelect } from '@/src/features/common/components/SearchableSelect';
+import { openFileInNewTab } from '@/src/utils/fileViewer';
 
 interface SuratRegistrationModalProps {
     isOpen: boolean;
@@ -630,7 +631,7 @@ export const SuratRegistrationModal: React.FC<SuratRegistrationModalProps> = ({
                             res.data.tujuan_surat = formData.tujuan_surat;
                         }
                         onSuccess(res);
-                        window.open(res.data.path, '_blank');
+                        openFileInNewTab(res.data.path);
                     } else {
                         throw new Error(res.message);
                     }

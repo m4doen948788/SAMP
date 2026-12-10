@@ -8,6 +8,7 @@ import {
     Search,
     Filter,
     Edit2,
+    Edit3,
     Trash2,
     FileText,
     Image as ImageIcon,
@@ -53,6 +54,7 @@ import { SearchableSelectV2 } from '@/src/features/common/components/SearchableS
 import { CollapsibleHierarchicalSelect } from '@/src/features/common/components/CollapsibleHierarchicalSelect';
 import { ActivityFormModal } from '@/src/components/modals/ActivityFormModal';
 import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
+import { NotulensiEditorModal } from '@/src/components/modals/NotulensiEditorModal';
 import { PetugasDetailModal } from '@/src/components/modals/PetugasDetailModal';
 
 interface ActivityDoc {
@@ -314,6 +316,7 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
     // Hovered Doc info for tooltip (Fixed position)
     const [hoveredDoc, setHoveredDoc] = useState<{ x: number, y: number, cat: any, docs: ActivityDoc[], kegiatanId?: number } | null>(null);
     const [viewedDoc, setViewedDoc] = useState<{ path: string, name: string, is_private?: number | boolean, uploaded_by?: number, kegiatan_id?: number, dokumen_id?: number } | null>(null);
+    const [wordEditorDoc, setWordEditorDoc] = useState<{ kegiatanId: number; dokumenId: number; fileName: string } | null>(null);
     const hoverTimeoutRef = useRef<any>(null);
     const historyRef = useRef<HTMLDivElement>(null);
     const docRef = useRef<HTMLDivElement>(null);
@@ -1736,9 +1739,15 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                                     <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">Belum ada berkas</p>
                                 </div>
                             ) : (
-                                hoveredDoc.docs.map(doc => (
+                                hoveredDoc.docs.map(doc => {
+                                    const isEditableWord =
+                                        !doc.is_trash &&
+                                        doc.nama_file?.toLowerCase().endsWith('.docx') &&
+                                        !!hoveredDoc.kegiatanId &&
+                                        !!(doc.dokumen_id || doc.id);
+                                    return (
+                                    <div key={doc.id} className="flex items-center gap-1.5">
                                     <button 
-                                        key={doc.id}
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -1755,7 +1764,7 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                                                  });
                                             }
                                         }}
-                                        className={`w-full flex items-center gap-3 p-2 rounded-xl transition-colors cursor-pointer group/file border border-transparent 
+                                        className={`flex-1 min-w-0 flex items-center gap-3 p-2 rounded-xl transition-colors cursor-pointer group/file border border-transparent 
                                             ${doc.is_trash ? 'bg-rose-50/50 text-rose-400 hover:border-rose-100 cursor-not-allowed' : 'hover:bg-slate-50 text-slate-700 hover:border-slate-100'}
                                         `}
                                     >
@@ -1764,7 +1773,7 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                                         `}>
                                             <FileText size={16} />
                                         </div>
-                                        <div className="min-w-0 pr-2">
+                                        <div className="min-w-0 pr-2 text-left">
                                             <p className="text-xs truncate w-full group-hover/file:text-blue-700 transition-colors">
                                                 {doc.nama_file}
                                                 {doc.is_trash === 1 && <span className="ml-1.5 text-[8px] font-black uppercase text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded-md">Terhapus</span>}
@@ -1774,7 +1783,27 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                                             </p>
                                         </div>
                                     </button>
-                                ))
+                                    {isEditableWord && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setWordEditorDoc({
+                                                    kegiatanId: hoveredDoc.kegiatanId!,
+                                                    dokumenId: doc.dokumen_id || doc.id,
+                                                    fileName: doc.nama_file,
+                                                });
+                                                setHoveredDoc(null);
+                                            }}
+                                            className="p-2 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-100 transition-colors shrink-0"
+                                            title="Edit Dokumen Word"
+                                        >
+                                            <Edit3 size={14} />
+                                        </button>
+                                    )}
+                                    </div>
+                                    );
+                                })
                             )}
                         </div>
                         <div className="mt-3 pt-3 border-t border-slate-50 flex items-center justify-between">
@@ -1859,6 +1888,18 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                         : false
                 }
             />
+
+            {/* Edit Word / Notulensi Modal */}
+            {wordEditorDoc && (
+                <NotulensiEditorModal
+                    isOpen={true}
+                    onClose={() => setWordEditorDoc(null)}
+                    kegiatanId={wordEditorDoc.kegiatanId}
+                    dokumenId={wordEditorDoc.dokumenId}
+                    fileName={wordEditorDoc.fileName}
+                    onSaved={() => fetchData()}
+                />
+            )}
 
             {/* Petugas Detail Modal */}
             <PetugasDetailModal

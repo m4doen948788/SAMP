@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api, rawApiUrl } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { getFileViewerUrl } from '@/src/utils/fileViewer';
 
 interface Visi {
     id: number;
@@ -91,7 +92,8 @@ const RpjpdInputPage = () => {
     const getFileUrl = (path: string | null) => {
         if (!path) return '';
         const base = rawApiUrl.replace(/\/api$/, '');
-        return `${base}${path}`;
+        const full = path.startsWith('http') ? path : `${base}${path}`;
+        return getFileViewerUrl(full) || full;
     };
 
     // Active Tab

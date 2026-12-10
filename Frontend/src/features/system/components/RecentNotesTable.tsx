@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Loader2, Clock, X, Building2, Layers, FileText, Eye, CalendarDays, FileEdit, Filter, ExternalLink, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { Calendar, Loader2, Clock, X, Building2, Layers, FileText, Eye, Edit3, CalendarDays, FileEdit, Filter, ExternalLink, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
+import { NotulensiEditorModal } from '@/src/components/modals/NotulensiEditorModal';
 import { ActivityFormModal } from '@/src/components/modals/ActivityFormModal';
 import { PetugasDetailModal } from '@/src/components/modals/PetugasDetailModal';
 import { toast } from 'react-hot-toast';
@@ -89,6 +90,7 @@ const RecentNotesTable = () => {
         return filteredActivities.slice(start, start + itemsPerPage);
     }, [filteredActivities, currentPage, itemsPerPage]);
     const [viewedDoc, setViewedDoc] = useState<{ path: string, name: string, is_private?: number | boolean, uploaded_by?: number, kegiatan_id?: number, dokumen_id?: number } | null>(null);
+    const [wordEditorDoc, setWordEditorDoc] = useState<{ kegiatanId: number; dokumenId: number; fileName: string } | null>(null);
     const [masterInstansiDaerahList, setMasterInstansiDaerahList] = useState<any[]>([]);
     const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
     const [pegawaiList, setPegawaiList] = useState<any[]>([]);
@@ -899,6 +901,17 @@ const RecentNotesTable = () => {
                 }
             />
 
+            {wordEditorDoc && (
+                <NotulensiEditorModal
+                    isOpen={true}
+                    onClose={() => setWordEditorDoc(null)}
+                    kegiatanId={wordEditorDoc.kegiatanId}
+                    dokumenId={wordEditorDoc.dokumenId}
+                    fileName={wordEditorDoc.fileName}
+                    onSaved={() => refreshData()}
+                />
+            )}
+
             {/* Kegiatan Summary Modal */}
             {selectedActivity && resolvedData && (() => {
                 const { resolvedBidangs, resolvedTematiks, resolvedUrusans, resolvedPetugas, sortedEditHistory } = resolvedData;
@@ -1114,19 +1127,36 @@ const RecentNotesTable = () => {
                                                                         </span>
                                                                     </div>
                                                                 </div>
-                                                                <button
-                                                                    onClick={() => {
-                                                                        setViewedDoc({
-                                                                            path: doc.path,
-                                                                            name: doc.nama_file,
-                                                                            is_private: doc.is_private,
-                                                                            uploaded_by: doc.uploaded_by
-                                                                        });
-                                                                    }}
-                                                                    className="px-3 py-1.5 bg-ppm-slate-light/10 hover:bg-ppm-slate-light text-ppm-slate-light hover:text-white border border-ppm-slate-light/20 rounded-xl text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0"
-                                                                >
-                                                                    Lihat
-                                                                </button>
+                                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                                    {doc.nama_file?.toLowerCase().endsWith('.docx') && selectedActivity?.id && !!(doc.dokumen_id || doc.id) && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => setWordEditorDoc({
+                                                                                kegiatanId: selectedActivity.id,
+                                                                                dokumenId: doc.dokumen_id || doc.id,
+                                                                                fileName: doc.nama_file
+                                                                            })}
+                                                                            className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-100 rounded-xl text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1"
+                                                                            title="Edit Dokumen Word"
+                                                                        >
+                                                                            <Edit3 size={11} />
+                                                                            <span>Edit</span>
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            setViewedDoc({
+                                                                                path: doc.path,
+                                                                                name: doc.nama_file,
+                                                                                is_private: doc.is_private,
+                                                                                uploaded_by: doc.uploaded_by
+                                                                            });
+                                                                        }}
+                                                                        className="px-3 py-1.5 bg-ppm-slate-light/10 hover:bg-ppm-slate-light text-ppm-slate-light hover:text-white border border-ppm-slate-light/20 rounded-xl text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0"
+                                                                    >
+                                                                        Lihat
+                                                                    </button>
+                                                                </div>
                                                             </div>
                                                         ))}
                                                     </div>

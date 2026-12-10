@@ -23,6 +23,7 @@ import {
     AlertCircle,
     Eye,
     Edit2,
+    Edit3,
     Download,
     Mail,
     Send,
@@ -42,6 +43,7 @@ import {
     Plus
 } from 'lucide-react';
 import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
+import { NotulensiEditorModal } from '@/src/components/modals/NotulensiEditorModal';
 import { ActivityFormModal } from '@/src/components/modals/ActivityFormModal';
 import { PetugasDetailModal } from '@/src/components/modals/PetugasDetailModal';
 
@@ -133,6 +135,7 @@ export default function RekapKegiatan({
         is_private?: boolean | number;
         uploaded_by?: number;
     } | null>(null);
+    const [wordEditorDoc, setWordEditorDoc] = useState<{ kegiatanId: number; dokumenId: number; fileName: string } | null>(null);
 
     // Load Master Data (Once)
     useEffect(() => {
@@ -1400,9 +1403,10 @@ export default function RekapKegiatan({
                                                             <div className="flex flex-wrap gap-1.5">
                                                                 {docs.map((doc: any, dIdx: number) => {
                                                                     const category = DOCUMENT_CATEGORIES.find(c => c.id === doc.tipe_dokumen);
+                                                                    const isEditableWord = doc.nama_file?.toLowerCase().endsWith('.docx') && !!(doc.dokumen_id || doc.id);
                                                                     return (
+                                                                        <div key={doc.id || dIdx} className="inline-flex items-center gap-0.5">
                                                                         <button
-                                                                            key={doc.id || dIdx}
                                                                             onClick={() => setViewedDoc({
                                                                                 path: doc.path,
                                                                                 name: doc.nama_file,
@@ -1418,6 +1422,21 @@ export default function RekapKegiatan({
                                                                             <span className="truncate max-w-[140px]">{doc.nama_file}</span>
                                                                             <Eye size={10} className="opacity-60" />
                                                                         </button>
+                                                                        {isEditableWord && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setWordEditorDoc({
+                                                                                    kegiatanId: act.id,
+                                                                                    dokumenId: doc.dokumen_id || doc.id,
+                                                                                    fileName: doc.nama_file
+                                                                                })}
+                                                                                className="p-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white transition-colors"
+                                                                                title="Edit Dokumen Word"
+                                                                            >
+                                                                                <Edit3 size={10} />
+                                                                            </button>
+                                                                        )}
+                                                                        </div>
                                                                     );
                                                                 })}
                                                             </div>
@@ -1980,6 +1999,21 @@ export default function RekapKegiatan({
                                                                     </span>
                                                                 </div>
                                                             </div>
+                                                            <div className="flex items-center gap-1 shrink-0">
+                                                            {doc.nama_file?.toLowerCase().endsWith('.docx') && !!(doc.dokumen_id || doc.id) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setWordEditorDoc({
+                                                                        kegiatanId: detailActivity.id,
+                                                                        dokumenId: doc.dokumen_id || doc.id,
+                                                                        fileName: doc.nama_file
+                                                                    })}
+                                                                    className="shrink-0 p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white transition-colors"
+                                                                    title="Edit Dokumen Word"
+                                                                >
+                                                                    <Edit3 size={12} />
+                                                                </button>
+                                                            )}
                                                             <button
                                                                 onClick={() => {
                                                                     setViewedDoc({
@@ -1996,6 +2030,7 @@ export default function RekapKegiatan({
                                                             >
                                                                 <Eye size={12} />
                                                             </button>
+                                                            </div>
                                                         </div>
                                                     ))}
                                                 </div>
@@ -2064,6 +2099,18 @@ export default function RekapKegiatan({
                         : false
                 }
             />
+
+            {/* Edit Word / Notulensi Modal */}
+            {wordEditorDoc && (
+                <NotulensiEditorModal
+                    isOpen={true}
+                    onClose={() => setWordEditorDoc(null)}
+                    kegiatanId={wordEditorDoc.kegiatanId}
+                    dokumenId={wordEditorDoc.dokumenId}
+                    fileName={wordEditorDoc.fileName}
+                    onSaved={() => fetchActivitiesAndHolidays()}
+                />
+            )}
 
             {/* Petugas Detail Modal (Biodata & CV Pegawai) */}
             <PetugasDetailModal

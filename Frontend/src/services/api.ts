@@ -549,7 +549,18 @@ export const api = {
     emptyTrash: () => request('/kegiatan-manajemen/trash/empty', 'DELETE'),
     getWordContent: (id: number, dokumenId: number) => 
       request(`/kegiatan-manajemen/${id}/dokumen/${dokumenId}/word-content`),
-    saveWordContent: (id: number, dokumenId: number, data: { htmlContent: string; catatan_revisi?: string }) => 
+    saveWordContent: (
+      id: number,
+      dokumenId: number,
+      data: {
+        htmlContent: string;
+        catatan_revisi?: string;
+        orientation?: 'portrait' | 'landscape';
+        widthCm?: number;
+        heightCm?: number;
+        marginsCm?: { top: number; right: number; bottom: number; left: number };
+      }
+    ) => 
       request(`/kegiatan-manajemen/${id}/dokumen/${dokumenId}/word-content`, 'PUT', data),
     getWordHistory: (id: number, dokumenId: number) => 
       request(`/kegiatan-manajemen/${id}/dokumen/${dokumenId}/word-history`),

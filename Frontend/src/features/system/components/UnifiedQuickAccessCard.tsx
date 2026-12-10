@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { openFileInNewTab } from '@/src/utils/fileViewer';
 
 interface AplikasiItem {
   id: number | string;
@@ -269,7 +270,7 @@ export const UnifiedQuickAccessCard: React.FC = () => {
       return;
     }
     if (item.url && item.url !== '#') {
-      window.open(item.url, '_blank', 'noopener,noreferrer');
+      openFileInNewTab(item.url, item.nama_aplikasi);
     }
   };
 

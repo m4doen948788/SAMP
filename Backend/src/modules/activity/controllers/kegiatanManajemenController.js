@@ -2065,8 +2065,149 @@ const getWordContent = async (req, res) => {
         }
 
         const mammoth = require('mammoth');
-        const conversionResult = await mammoth.convertToHtml({ path: filePath });
-        const html = conversionResult.value;
+        const alignmentMap = {
+            center: 'docx-align-center',
+            right: 'docx-align-right',
+            both: 'docx-align-justify',
+            justify: 'docx-align-justify',
+        };
+        const conversionResult = await mammoth.convertToHtml(
+            { path: filePath },
+            {
+                transformDocument: mammoth.transforms.paragraph((paragraph) => {
+                    const alignStyle = alignmentMap[paragraph.alignment];
+                    if (alignStyle && !/^Heading/i.test(paragraph.styleName || '')) {
+                        return { ...paragraph, styleName: alignStyle };
+                    }
+                    return paragraph;
+                }),
+                styleMap: [
+                    "p[style-name='docx-align-center'] => p.docx-align-center:fresh",
+                    "p[style-name='docx-align-right'] => p.docx-align-right:fresh",
+                    "p[style-name='docx-align-justify'] => p.docx-align-justify:fresh",
+                ],
+            }
+        );
+        const html = (conversionResult.value || '')
+            .replace(/<p class="docx-align-center">/g, '<p style="text-align: center">')
+            .replace(/<p class="docx-align-right">/g, '<p style="text-align: right">')
+            .replace(/<p class="docx-align-justify">/g, '<p style="text-align: justify">');
+
+        // Extract original DOCX page size, orientation, margins, header & footer
+        let pageSettings = {
+            orientation: 'portrait',
+            paperSize: 'a4',
+            widthCm: 21.0,
+            heightCm: 29.7,
+            marginsCm: { top: 2.54, right: 2.54, bottom: 2.54, left: 2.54 },
+            headerText: '',
+            footerText: ''
+        };
+        try {
+            const PizZip = require('pizzip');
+            const zip = new PizZip(fs.readFileSync(filePath));
+            const docXmlFile = zip.file('word/document.xml');
+            const docXml = docXmlFile ? docXmlFile.asText() : '';
+            const twipToCm = (twip) => Number(((Number(twip) * 2.54) / 1440).toFixed(2));
+            const getAttr = (tag, attr) => {
+                const m = tag.match(new RegExp(`${attr}=["']([^"']+)["']`));
+                return m ? m[1] : null;
+            };
+            const extractXmlText = (xml) => {
+                if (!xml) return '';
+                const paragraphs = xml.match(/<w:p[\s\S]*?<\/w:p>/g) || [xml];
+                return paragraphs
+                    .map((p) => {
+                        const texts = p.match(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g) || [];
+                        return texts
+                            .map((t) => t.replace(/<[^>]+>/g, ''))
+                            .join('')
+                            .replace(/&amp;/g, '&')
+                            .replace(/&lt;/g, '<')
+                            .replace(/&gt;/g, '>')
+                            .replace(/&quot;/g, '"')
+                            .trim();
+                    })
+                    .filter(Boolean)
+                    .join('\n');
+            };
+
+            const sectMatches = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g);
+            const sectPr = sectMatches ? sectMatches[sectMatches.length - 1] : '';
+
+            if (sectPr) {
+                const pgSzMatch = sectPr.match(/<w:pgSz[^>]*\/?>/);
+                if (pgSzMatch) {
+                    const wTwip = Number(getAttr(pgSzMatch[0], 'w:w') || 11906);
+                    const hTwip = Number(getAttr(pgSzMatch[0], 'w:h') || 16838);
+                    const orientAttr = getAttr(pgSzMatch[0], 'w:orient');
+                    const isLandscape = orientAttr === 'landscape' || wTwip > hTwip;
+                    const wCm = twipToCm(wTwip);
+                    const hCm = twipToCm(hTwip);
+                    const baseW = isLandscape ? Math.min(wCm, hCm) : wCm;
+                    const baseH = isLandscape ? Math.max(wCm, hCm) : hCm;
+
+                    let detectedSize = 'custom';
+                    if (Math.abs(baseW - 21.0) <= 0.35 && Math.abs(baseH - 29.7) <= 0.35) {
+                        detectedSize = 'a4';
+                    } else if (Math.abs(baseW - 21.5) <= 0.4 && Math.abs(baseH - 33.0) <= 0.4) {
+                        detectedSize = 'f4';
+                    }
+
+                    pageSettings.orientation = isLandscape ? 'landscape' : 'portrait';
+                    pageSettings.paperSize = detectedSize;
+                    pageSettings.widthCm = detectedSize === 'a4' ? 21.0 : detectedSize === 'f4' ? 21.5 : baseW;
+                    pageSettings.heightCm = detectedSize === 'a4' ? 29.7 : detectedSize === 'f4' ? 33.0 : baseH;
+                }
+
+                const pgMarMatch = sectPr.match(/<w:pgMar[^>]*\/?>/);
+                if (pgMarMatch) {
+                    const top = getAttr(pgMarMatch[0], 'w:top');
+                    const right = getAttr(pgMarMatch[0], 'w:right');
+                    const bottom = getAttr(pgMarMatch[0], 'w:bottom');
+                    const left = getAttr(pgMarMatch[0], 'w:left');
+                    pageSettings.marginsCm = {
+                        top: top ? twipToCm(top) : 2.54,
+                        right: right ? twipToCm(right) : 2.54,
+                        bottom: bottom ? twipToCm(bottom) : 2.54,
+                        left: left ? twipToCm(left) : 2.54
+                    };
+                }
+
+                const relsFile = zip.file('word/_rels/document.xml.rels');
+                const relsXml = relsFile ? relsFile.asText() : '';
+                const findTargetByRId = (rId) => {
+                    if (!rId || !relsXml) return null;
+                    const relMatch = relsXml.match(new RegExp(`<Relationship[^>]*Id=["']${rId}["'][^>]*\/?>`));
+                    if (!relMatch) return null;
+                    return getAttr(relMatch[0], 'Target');
+                };
+
+                const hdrRef =
+                    sectPr.match(/<w:headerReference[^>]*w:type=["']default["'][^>]*\/?>/) ||
+                    sectPr.match(/<w:headerReference[^>]*\/?>/);
+                if (hdrRef) {
+                    const target = findTargetByRId(getAttr(hdrRef[0], 'r:id'));
+                    if (target) {
+                        const hdrFile = zip.file(target.startsWith('word/') ? target : `word/${target}`);
+                        if (hdrFile) pageSettings.headerText = extractXmlText(hdrFile.asText());
+                    }
+                }
+
+                const ftrRef =
+                    sectPr.match(/<w:footerReference[^>]*w:type=["']default["'][^>]*\/?>/) ||
+                    sectPr.match(/<w:footerReference[^>]*\/?>/);
+                if (ftrRef) {
+                    const target = findTargetByRId(getAttr(ftrRef[0], 'r:id'));
+                    if (target) {
+                        const ftrFile = zip.file(target.startsWith('word/') ? target : `word/${target}`);
+                        if (ftrFile) pageSettings.footerText = extractXmlText(ftrFile.asText());
+                    }
+                }
+            }
+        } catch (metaErr) {
+            console.warn('[getWordContent] Failed to parse DOCX pageSettings:', metaErr.message);
+        }
 
         // Fetch version history
         const [versions] = await pool.query(`
@@ -2087,6 +2228,7 @@ const getWordContent = async (req, res) => {
                 nama_file: doc.nama_file,
                 path: doc.path,
                 html: html,
+                pageSettings,
                 versions: versions || []
             }
         });
@@ -2101,7 +2243,7 @@ const saveWordContent = async (req, res) => {
     try {
         await connection.beginTransaction();
         const { id, dokumenId } = req.params;
-        const { htmlContent, catatan_revisi } = req.body;
+        const { htmlContent, catatan_revisi, orientation, widthCm, heightCm, marginsCm } = req.body;
         const userId = req.user ? req.user.id : null;
 
         if (!htmlContent || typeof htmlContent !== 'string') {
@@ -2152,15 +2294,31 @@ const saveWordContent = async (req, res) => {
 
         // Convert HTML to DOCX using html-to-docx
         const HTMLtoDOCX = require('html-to-docx');
+        const pageOrientation = orientation === 'landscape' ? 'landscape' : 'portrait';
+        const parsedWidthCm = Number(widthCm) > 0 ? Number(widthCm) : 21.0;
+        const parsedHeightCm = Number(heightCm) > 0 ? Number(heightCm) : 29.7;
+        const cmToTwip = (cm) => Math.round((cm / 2.54) * 1440);
+        const docWidthTwip = cmToTwip(pageOrientation === 'landscape' ? parsedHeightCm : parsedWidthCm);
+        const docHeightTwip = cmToTwip(pageOrientation === 'landscape' ? parsedWidthCm : parsedHeightCm);
+        const mTop = Number(marginsCm?.top) >= 0 ? cmToTwip(marginsCm.top) : 1440;
+        const mRight = Number(marginsCm?.right) >= 0 ? cmToTwip(marginsCm.right) : 1440;
+        const mBottom = Number(marginsCm?.bottom) >= 0 ? cmToTwip(marginsCm.bottom) : 1440;
+        const mLeft = Number(marginsCm?.left) >= 0 ? cmToTwip(marginsCm.left) : 1440;
+
         const docxBuffer = await HTMLtoDOCX(htmlContent, null, {
+            orientation: pageOrientation,
+            pageSize: {
+                width: docWidthTwip,
+                height: docHeightTwip
+            },
             table: { row: { cantSplit: true } },
             footer: true,
             pageNumber: true,
             margins: {
-                top: 1440,
-                right: 1440,
-                bottom: 1440,
-                left: 1440
+                top: mTop,
+                right: mRight,
+                bottom: mBottom,
+                left: mLeft
             }
         });
 

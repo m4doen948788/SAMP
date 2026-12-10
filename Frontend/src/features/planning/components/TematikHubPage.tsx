@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { api, rawApiUrl } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { getFileViewerUrl } from '@/src/utils/fileViewer';
 
 interface TematikItem {
     id: number;
@@ -205,7 +206,8 @@ export const TematikHubPage: React.FC<Props> = ({ initialTematikId }) => {
     const getFileUrl = (path: string | null) => {
         if (!path) return '';
         const base = rawApiUrl.replace(/\/api$/, '');
-        return `${base}${path}`;
+        const full = path.startsWith('http') ? path : `${base}${path}`;
+        return getFileViewerUrl(full) || full;
     };
 
     const formatBytes = (bytes?: number) => {

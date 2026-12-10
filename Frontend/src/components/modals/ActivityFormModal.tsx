@@ -3,13 +3,14 @@ import { createPortal } from 'react-dom';
 import { 
     X, Calendar, Tag, FileText, AlignLeft, Building2, Users, Upload, Loader2, CheckCircle2, 
     AlertCircle, Info, Paperclip, Image as ImageIcon, FileCheck, FolderOpen, Search, Check, Plus,
-    Trash2, Edit2, Archive, Presentation
+    Trash2, Edit2, Edit3, Archive, Presentation
 } from 'lucide-react';
 import { api } from '@/src/services/api';
 import { SearchableSelect } from '@/src/features/common/components/SearchableSelect';
 import { SearchableSelectV2 } from '@/src/features/common/components/SearchableSelectV2';
 import { CollapsibleHierarchicalSelect } from '@/src/features/common/components/CollapsibleHierarchicalSelect';
 import { DocumentViewerModal } from './DocumentViewerModal';
+import { NotulensiEditorModal } from './NotulensiEditorModal';
 import { SuratRegistrationModal } from './SuratRegistrationModal';
 
 interface ActivityDoc {
@@ -211,6 +212,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
     const [officerAvailability, setOfficerAvailability] = useState<Record<number, any[]>>({});
     const [loadingAvailability, setLoadingAvailability] = useState(false);
     const [viewedDoc, setViewedDoc] = useState<{ path?: string; name: string; file?: File } | null>(null);
+    const [wordEditorDoc, setWordEditorDoc] = useState<{ kegiatanId: number; dokumenId: number; fileName: string } | null>(null);
     const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<{ doc: any, fieldId: string } | null>(null);
     const [isSuratModalOpen, setIsSuratModalOpen] = useState(false);
     const [duplicateError, setDuplicateError] = useState<any | null>(null);
@@ -1485,6 +1487,20 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                                                                 >
                                                                     {d.nama_file}
                                                                 </button>
+                                                                {!removedDocIds.includes(d.id) && editingActivity?.id && (d.dokumen_id || d.id) && d.nama_file?.toLowerCase().endsWith('.docx') && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setWordEditorDoc({
+                                                                            kegiatanId: editingActivity.id,
+                                                                            dokumenId: d.dokumen_id || d.id,
+                                                                            fileName: d.nama_file
+                                                                        })}
+                                                                        className="text-blue-600 hover:text-blue-700 hover:scale-110 transition-transform"
+                                                                        title="Edit Dokumen Word"
+                                                                    >
+                                                                        <Edit3 size={10} />
+                                                                    </button>
+                                                                )}
                                                                 <button 
                                                                     type="button"
                                                                     onClick={() => handleRemoveExistingDoc(d, field.id)}
@@ -1795,6 +1811,20 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                 fileName={viewedDoc?.name || ''}
                 fileObject={viewedDoc?.file}
             />
+
+            {/* Edit Word / Notulensi Modal */}
+            {wordEditorDoc && (
+                <NotulensiEditorModal
+                    isOpen={true}
+                    onClose={() => setWordEditorDoc(null)}
+                    kegiatanId={wordEditorDoc.kegiatanId}
+                    dokumenId={wordEditorDoc.dokumenId}
+                    fileName={wordEditorDoc.fileName}
+                    onSaved={() => {
+                        if (onSuccess) onSuccess('Dokumen Word berhasil diperbarui');
+                    }}
+                />
+            )}
 
             {/* Document Delete Confirmation Modal */}
             {confirmDeleteDoc && (
