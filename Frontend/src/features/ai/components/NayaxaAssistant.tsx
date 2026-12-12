@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { api, NAYAXA_API_URL } from '@/src/services/api';
-import { Bot, X, Send, LineChart, AlertTriangle, Users, Award, ChevronUp, ChevronDown, FileText, Image, FileArchive, Plus, Trash2, Mic, MicOff, Pin, PinOff, Zap, Search, MoreVertical, Sparkles, Copy, Check, CheckCircle, Info, Paperclip, RefreshCw, CheckSquare, Square, MessageSquare, Globe, ExternalLink } from 'lucide-react';
+import { Bot, X, Send, LineChart, AlertTriangle, Users, Award, ChevronUp, ChevronDown, FileText, FileSpreadsheet, Image, FileArchive, Plus, Trash2, Mic, MicOff, Pin, PinOff, Zap, Search, MoreVertical, Sparkles, Copy, Check, CheckCircle, Info, Paperclip, RefreshCw, CheckSquare, Square, MessageSquare, Globe, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import NayaxaChart from './NayaxaChart';
@@ -50,7 +50,101 @@ const NayaxaLogoIcon = ({
 
 const TableWithCopy = ({ children, onCopy }: { children: React.ReactNode, onCopy: (msg: string) => void }) => {
   const [copied, setCopied] = useState(false);
+  const [exportedExcel, setExportedExcel] = useState(false);
   const tableRef = useRef<HTMLTableElement>(null);
+
+  const handleExportExcel = async () => {
+    if (!tableRef.current) return;
+    try {
+      const xlsxMod: any = await import('xlsx-js-style');
+      const XLSX = xlsxMod.default || xlsxMod;
+
+      const rowElements = Array.from(tableRef.current.querySelectorAll('tr'));
+      if (rowElements.length === 0) return;
+
+      const aoa: (string | number)[][] = [];
+      const isHeaderRow: boolean[] = [];
+
+      rowElements.forEach((row, rIdx) => {
+        const thCells = Array.from(row.querySelectorAll('th'));
+        const allCells = Array.from(row.querySelectorAll('th, td'));
+        const hasTh = thCells.length > 0 && (rIdx === 0 || thCells.length === allCells.length);
+        isHeaderRow.push(hasTh);
+
+        const rowData = allCells.map((cell) => {
+          const raw = (cell.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!hasTh && /^-?\d+(\.\d+)?$/.test(raw) && !/^0\d+/.test(raw)) {
+            const num = Number(raw);
+            if (Number.isFinite(num)) return num;
+          }
+          return raw;
+        });
+        aoa.push(rowData);
+      });
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const colCount = Math.max(...aoa.map((r) => r.length), 1);
+
+      const borderThin = {
+        top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+        right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+      };
+
+      const colWidths = Array.from({ length: colCount }, () => 12);
+
+      aoa.forEach((row, rIdx) => {
+        const header = isHeaderRow[rIdx];
+        row.forEach((val, cIdx) => {
+          const str = String(val ?? '');
+          colWidths[cIdx] = Math.min(46, Math.max(colWidths[cIdx], str.length + 4));
+
+          const cellAddress = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+          if (!ws[cellAddress]) ws[cellAddress] = { t: typeof val === 'number' ? 'n' : 's', v: val };
+
+          const isNum = typeof val === 'number';
+          ws[cellAddress].s = header
+            ? {
+                font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
+                fill: { fgColor: { rgb: '1E3A5F' } },
+                alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+                border: borderThin,
+              }
+            : {
+                font: { name: 'Calibri', sz: 11, color: { rgb: '0F172A' } },
+                fill: { fgColor: { rgb: rIdx % 2 === 1 ? 'FFFFFF' : 'F8FAFC' } },
+                alignment: { horizontal: isNum ? 'right' : 'left', vertical: 'center', wrapText: true },
+                border: borderThin,
+              };
+        });
+      });
+
+      ws['!cols'] = colWidths.map((wch) => ({ wch }));
+      ws['!rows'] = aoa.map((row, rIdx) => {
+        if (isHeaderRow[rIdx]) return { hpt: 28 };
+        const maxLines = row.reduce((max: number, val, cIdx) => {
+          const len = String(val ?? '').length;
+          const w = Math.max(10, (colWidths[cIdx] || 14) - 2);
+          return Math.max(max, Math.ceil(len / w));
+        }, 1);
+        return { hpt: Math.max(22, Math.min(120, Number(maxLines) * 16 + 8)) };
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Data Tabel');
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+      XLSX.writeFile(wb, `Tabel_Nayaxa_${stamp}.xlsx`);
+
+      setExportedExcel(true);
+      onCopy('Tabel berhasil diekspor ke Excel!');
+      setTimeout(() => setExportedExcel(false), 2000);
+    } catch (err) {
+      console.error('Excel export error:', err);
+      onCopy('Gagal mengekspor tabel ke Excel');
+    }
+  };
 
   const handleCopy = () => {
     if (!tableRef.current) return;
@@ -102,7 +196,15 @@ const TableWithCopy = ({ children, onCopy }: { children: React.ReactNode, onCopy
 
   return (
     <div className="relative group/table my-4 border border-slate-200 rounded-xl overflow-hidden bg-white/70 backdrop-blur-md shadow-sm">
-      <div className="absolute right-2 top-2 z-10">
+      <div className="absolute right-2 top-2 z-10 flex items-center gap-1.5">
+        <button
+          onClick={handleExportExcel}
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-200 hover:bg-emerald-100 transition-all font-bold text-[10px] shadow-sm active:scale-95"
+          title="Unduh tabel ini sebagai file Excel (.xlsx)"
+        >
+          {exportedExcel ? <Check size={12} className="text-emerald-600" /> : <FileSpreadsheet size={12} />}
+          {exportedExcel ? 'Diunduh' : 'Excel'}
+        </button>
         <button
           onClick={handleCopy}
           className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-200 hover:bg-indigo-100 transition-all font-bold text-[10px] shadow-sm active:scale-95"
@@ -1546,7 +1648,7 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                       </motion.div>
                     )}
                   </AnimatePresence>
-                                    {isAwakening && (
+                    {isAwakening && (
                       <div className="flex justify-start items-center gap-3 p-4 bg-indigo-50/50 border border-indigo-100 rounded-2xl animate-pulse">
                         <Sparkles size={16} className="text-indigo-600 animate-spin" />
                         <span className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">Meninjau aktivitas terakhir Anda...</span>
@@ -1555,11 +1657,6 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
 
                     {messages.map((msg, idx) => (
                       <div key={idx} className="relative group">
-                         {msg.isProactive && idx === 0 && (
-                           <div className="flex items-center gap-1.5 mb-1 ml-1 text-[10px] font-bold text-indigo-600 uppercase tracking-widest">
-                             <Sparkles size={12} /> Insight Proaktif
-                           </div>
-                         )}
                          {(() => {
                            try {
                              return (
