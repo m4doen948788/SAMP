@@ -484,6 +484,12 @@ export const api = {
     getKotaByProvinsi: (provinsiId: string) => request(`/wilayah/kota-kabupaten/${provinsiId}`),
     getKecamatanByKota: (kotaId: string) => request(`/wilayah/kecamatan/${kotaId}`),
     getKelurahanByKecamatan: (kecamatanId: string) => request(`/wilayah/kelurahan/${kecamatanId}`),
+    getActiveRegion: () => request('/wilayah/active-region'),
+    getRegions: () => request('/wilayah/regions'),
+    createRegion: (data: any) => request('/wilayah/regions', 'POST', data),
+    updateRegion: (id: number, data: any) => request(`/wilayah/regions/${id}`, 'PUT', data),
+    activateRegion: (id: number) => request(`/wilayah/regions/${id}/activate`, 'POST'),
+    deleteRegion: (id: number) => request(`/wilayah/regions/${id}`, 'DELETE'),
   },
   internalInstansi: {
     get: (instansiId: number) => request(`/internal-instansi/${instansiId}`),
@@ -705,7 +711,7 @@ export const api = {
       });
       return () => controller.abort();
     },
-    exportSelected: (messages: string[], filename?: string) => nayaxaRequest('/export-selected', 'POST', { messages, filename }),
+    exportSelected: (messages: string[], filename?: string, format: 'word' | 'pdf' = 'word') => nayaxaRequest('/export-selected', 'POST', { messages, filename, format }),
     knowledge: {
       getAll: () => nayaxaRequest('/knowledge'),
       create: (data: any) => nayaxaRequest('/knowledge', 'POST', data),

@@ -19,11 +19,24 @@ router.use(async (req, res, next) => {
 router.get('/periode', rpjmdRenstraController.getPeriode);
 router.post('/periode', rpjmdRenstraController.savePeriode);
 router.delete('/periode/:id', rpjmdRenstraController.deletePeriode);
+router.get('/otoritas', rpjmdRenstraController.getOtoritas);
+router.post('/otoritas', rpjmdRenstraController.setOtoritas);
+router.get('/dokumen', rpjmdRenstraController.getDokumen);
+router.post('/dokumen/upload', rpjmdRenstraController.uploadDokumenMiddleware, rpjmdRenstraController.uploadDokumenFile);
+router.post('/dokumen/link', rpjmdRenstraController.linkDokumenFile);
+router.post('/dokumen/unlink', rpjmdRenstraController.unlinkDokumenFile);
+router.get('/dokumen/history', rpjmdRenstraController.getDokumenHistory);
+router.get('/referensi-eksternal', rpjmdRenstraController.getReferensiEksternal);
+router.post('/referensi-eksternal', rpjmdRenstraController.saveReferensiEksternal);
+router.delete('/referensi-eksternal/:id', rpjmdRenstraController.deleteReferensiEksternal);
 router.get('/rpjmd', rpjmdRenstraController.getRPJMD);
 router.post('/rpjmd/visi', rpjmdRenstraController.saveVisi);
 router.post('/rpjmd/misi', rpjmdRenstraController.saveMisi);
 router.post('/rpjmd/tujuan', rpjmdRenstraController.saveTujuan);
 router.post('/rpjmd/sasaran', rpjmdRenstraController.saveSasaran);
+router.post('/rpjmd/strategi', rpjmdRenstraController.saveStrategi);
+router.post('/rpjmd/arah-kebijakan', rpjmdRenstraController.saveArahKebijakan);
+router.post('/rpjmd/program', rpjmdRenstraController.saveProgram);
 router.delete('/rpjmd/:type/:id', rpjmdRenstraController.deleteRPJMDItem);
 
 // Renstra Perangkat Daerah

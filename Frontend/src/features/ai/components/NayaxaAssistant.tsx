@@ -1,13 +1,50 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { api, NAYAXA_API_URL } from '@/src/services/api';
-import { Bot, X, Send, LineChart, AlertTriangle, Users, Award, ChevronUp, ChevronDown, FileText, Image, FileArchive, Plus, Trash2, Mic, MicOff, Pin, PinOff, Zap, Search, MoreVertical, Sparkles, Copy, Check, CheckCircle, Info, Paperclip, RefreshCw, CheckSquare, Square, MessageSquare } from 'lucide-react';
+import { Bot, X, Send, LineChart, AlertTriangle, Users, Award, ChevronUp, ChevronDown, FileText, Image, FileArchive, Plus, Trash2, Mic, MicOff, Pin, PinOff, Zap, Search, MoreVertical, Sparkles, Copy, Check, CheckCircle, Info, Paperclip, RefreshCw, CheckSquare, Square, MessageSquare, Globe, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '@/src/contexts/AuthContext';
 import NayaxaChart from './NayaxaChart';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import Mermaid from './Mermaid';
-import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
+import { NayaxaPreviewModal } from './NayaxaPreviewModal';
+
+// --- CUSTOM NAYAXA LOGO ICON (Monogram N + Mini AI Bot Orb) ---
+const NayaxaLogoIcon = ({
+  size = 24,
+  eyeColor = '#4F46E5',
+  className = '',
+}: {
+  size?: number;
+  eyeColor?: string;
+  className?: string;
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 32 32"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* Monogram N */}
+    <path
+      d="M5.5 26.5V10.5C5.5 9.4 6.4 8.5 7.5 8.5C8.2 8.5 8.85 8.85 9.22 9.44L17.78 22.76C18.15 23.35 18.8 23.7 19.5 23.7C20.6 23.7 21.5 22.8 21.5 21.7V16.8"
+      stroke="currentColor"
+      strokeWidth="3.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* Antena & Kepala Bot Mini di kanan atas N */}
+    <line x1="23.5" y1="5.2" x2="23.5" y2="3.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    <circle cx="23.5" cy="2.6" r="1.1" fill="currentColor" />
+    <rect x="17" y="5.2" width="13" height="9.4" rx="4.7" fill="currentColor" />
+    {/* Mata Bot */}
+    <circle cx="21.1" cy="9.9" r="1.25" fill={eyeColor} />
+    <circle cx="25.9" cy="9.9" r="1.25" fill={eyeColor} />
+  </svg>
+);
 
 // --- SUB-COMPONENTS (MEMOIZED FOR PERFORMANCE) ---
 
@@ -147,6 +184,43 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                   else if (extension === 'docx' || extension === 'doc') fileColorClass = 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100';
                 }
 
+                // Ekstrak teks label dari Markdown children secara aman
+                const extractLinkText = (nodes: any): string => {
+                  if (!nodes) return '';
+                  if (typeof nodes === 'string' || typeof nodes === 'number') return String(nodes);
+                  if (Array.isArray(nodes)) return nodes.map(extractLinkText).join('');
+                  if (nodes.props && nodes.props.children) return extractLinkText(nodes.props.children);
+                  return '';
+                };
+                const rawLabel = extractLinkText(children).trim();
+
+                // Jika link eksternal web (bukan file unduhan/dokumen internal), tampilkan sebagai pill sumber yang rapi
+                if (!isDownload && !isDoc && finalUrl.startsWith('http')) {
+                  let domainLabel = '';
+                  try {
+                    domainLabel = new URL(finalUrl).hostname.replace(/^www\./, '');
+                  } catch {
+                    domainLabel = finalUrl;
+                  }
+                  const isDotOnly = !rawLabel || rawLabel === '●' || rawLabel === '•' || rawLabel === '.';
+                  const displayLabel = isDotOnly ? (props.title || domainLabel) : rawLabel;
+
+                  return (
+                    <a
+                      {...props}
+                      href={finalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={props.title || finalUrl}
+                      className="inline-flex items-center gap-1.5 my-1 mr-1.5 px-2.5 py-1 rounded-full border border-indigo-200/80 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 transition-all text-xs font-medium no-underline shadow-2xs max-w-[260px]"
+                    >
+                      <Globe size={12} className="text-indigo-500 shrink-0" />
+                      <span className="truncate">{displayLabel}</span>
+                      <ExternalLink size={10} className="text-indigo-400 shrink-0 opacity-75" />
+                    </a>
+                  );
+                }
+
                 return (
                   <a 
                     {...props}
@@ -156,25 +230,9 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                     onClick={(e) => {
                       if (isDoc) {
                         e.preventDefault();
-                        // Extract clean filename from URL for better preview/download fallback
                         const urlFileName = finalUrl.split('/').pop()?.split('?')[0] || '';
-                        
-                        // Ekstrak nama asli secara aman dari Markdown children (bisa berupa React Node Array)
-                        let previewName = '';
-                        try {
-                           const extractText = (nodes: any): string => {
-                               if (!nodes) return '';
-                               if (typeof nodes === 'string' || typeof nodes === 'number') return String(nodes);
-                               if (Array.isArray(nodes)) return nodes.map(extractText).join('');
-                               if (nodes.props && nodes.props.children) return extractText(nodes.props.children);
-                               return '';
-                           };
-                           previewName = extractText(children).trim() || urlFileName;
-                        } catch(e) {
-                           previewName = urlFileName;
-                        }
+                        let previewName = rawLabel || urlFileName;
 
-                        // Jika ekstensi tidak ada, tambahkan dari URL
                         const hasExt = /\.[a-z0-9]+$/i.test(previewName);
                         if (!hasExt) {
                           const ext = urlFileName.split('.').pop();
@@ -182,18 +240,15 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                             previewName = `${previewName}.${ext}`;
                           }
                         }
-                        
-                        // Strip technical prefixes if they still exist in the final name
                         previewName = previewName.replace(/^\d{10,}-/, '');
-                        
                         onPreview(finalUrl, previewName, !isExport);
                       }
                     }}
                     className={`inline-flex items-center gap-2 my-2 p-3 px-4 rounded-xl border transition-all max-w-full break-all shadow-sm no-underline font-bold ${
-                      isDownload ? fileColorClass : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      isDownload ? fileColorClass : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    {isDownload ? <FileArchive size={16} className="shrink-0" /> : <Plus size={16} className="rotate-45 shrink-0" />}
+                    {isDownload ? <FileArchive size={16} className="shrink-0" /> : <FileText size={16} className="shrink-0 text-indigo-500" />}
                     <span className="truncate max-w-[160px] sm:max-w-[320px]">{children}</span>
                   </a>
                 );
@@ -226,7 +281,196 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
 });
 
 const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, setMessages, onCopy, handleSend, onPreview, isExportMode, isChecked, onCheckToggle, aiName = 'Nayaxa' }: any) => {
+  const [convertingFmt, setConvertingFmt] = useState<'word' | 'pdf' | null>(null);
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
+  const [isTopVisible, setIsTopVisible] = useState(true);
+  const [isBottomVisible, setIsBottomVisible] = useState(true);
+
+  const isAssistantMsg = msg?.role === 'assistant' || msg?.role === 'model';
+
+  useEffect(() => {
+    if (!msg || !isAssistantMsg || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === topSentinelRef.current) {
+            setIsTopVisible(entry.isIntersecting);
+          } else if (entry.target === bottomSentinelRef.current) {
+            setIsBottomVisible(entry.isIntersecting);
+          }
+        }
+      },
+      { threshold: 0.1 }
+    );
+    if (topSentinelRef.current) observer.observe(topSentinelRef.current);
+    if (bottomSentinelRef.current) observer.observe(bottomSentinelRef.current);
+    return () => observer.disconnect();
+  }, [msg]);
+
   if (!msg) return null;
+
+  const handleConvertAnswer = async (fmt: 'word' | 'pdf') => {
+    if (convertingFmt || !cleanText) return;
+    setConvertingFmt(fmt);
+    try {
+      const res = await api.nayaxa.exportSelected([cleanText], `Jawaban_${aiName}`, fmt);
+      if (res?.success && res.download_url) {
+        const finalUrl = res.download_url.startsWith('http')
+          ? res.download_url
+          : `${NAYAXA_API_URL}${res.download_url}`;
+        const link = document.createElement('a');
+        link.href = finalUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.download = res.filename || `Jawaban_${aiName}.${fmt === 'pdf' ? 'pdf' : 'docx'}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        onCopy?.(`Berhasil dikonversi ke ${fmt === 'pdf' ? 'PDF' : 'Word'}!`);
+      } else {
+        onCopy?.(res?.error || `Gagal mengonversi ke ${fmt === 'pdf' ? 'PDF' : 'Word'}`);
+      }
+    } catch {
+      onCopy?.(`Gagal mengonversi ke ${fmt === 'pdf' ? 'PDF' : 'Word'}`);
+    } finally {
+      setConvertingFmt(null);
+    }
+  };
+
+  const markdownToWordHtml = (md: string): string => {
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    const formatInline = (s: string) => {
+      let out = escapeHtml(s)
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+        .replace(/`([^`]+)`/g, '$1');
+      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      return out;
+    };
+
+    const lines = md
+      .replace(/\[NAYAXA_CHART\][\s\S]*?\[\/NAYAXA_CHART\]/g, '\n[Grafik]\n')
+      .split(/\r?\n/);
+
+    const htmlParts: string[] = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (!line || /^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+        i++;
+        continue;
+      }
+
+      // Tabel Markdown
+      if (line.startsWith('|')) {
+        const tableLines: string[] = [];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          tableLines.push(lines[i].trim());
+          i++;
+        }
+        const rows = tableLines
+          .map((r) => r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()))
+          .filter((cells) => !cells.every((c) => /^:?-{2,}:?$/.test(c)));
+
+        if (rows.length > 0) {
+          htmlParts.push('<table style="border-collapse:collapse;width:100%;margin:8px 0;font-family:Arial,sans-serif;font-size:11pt;color:#000000;">');
+          rows.forEach((cells, rIdx) => {
+            const tag = rIdx === 0 ? 'th' : 'td';
+            const align = rIdx === 0 ? 'center' : 'left';
+            const weight = rIdx === 0 ? 'bold' : 'normal';
+            htmlParts.push('<tr>');
+            cells.forEach((cell) => {
+              htmlParts.push(
+                `<${tag} style="border:1px solid #000000;padding:6px 8px;text-align:${align};font-weight:${weight};vertical-align:top;color:#000000;">${formatInline(cell)}</${tag}>`
+              );
+            });
+            htmlParts.push('</tr>');
+          });
+          htmlParts.push('</table>');
+        }
+        continue;
+      }
+
+      // Bullet list
+      if (/^[-*•]\s+/.test(line)) {
+        htmlParts.push('<ul style="margin:4px 0 8px 20px;padding:0;font-family:Arial,sans-serif;font-size:11pt;color:#000000;">');
+        while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+          const item = lines[i].trim().replace(/^[-*•]\s+/, '');
+          htmlParts.push(`<li style="margin:2px 0;">${formatInline(item)}</li>`);
+          i++;
+        }
+        htmlParts.push('</ul>');
+        continue;
+      }
+
+      // Numbered list
+      if (/^\d+\.\s+/.test(line)) {
+        htmlParts.push('<ol style="margin:4px 0 8px 20px;padding:0;font-family:Arial,sans-serif;font-size:11pt;color:#000000;">');
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          const item = lines[i].trim().replace(/^\d+\.\s+/, '');
+          htmlParts.push(`<li style="margin:2px 0;">${formatInline(item)}</li>`);
+          i++;
+        }
+        htmlParts.push('</ol>');
+        continue;
+      }
+
+      // Headings
+      if (line.startsWith('# ')) {
+        htmlParts.push(`<h1 style="font-family:Arial,sans-serif;font-size:14pt;font-weight:bold;color:#000000;margin:10px 0 6px 0;">${formatInline(line.slice(2))}</h1>`);
+      } else if (line.startsWith('## ')) {
+        htmlParts.push(`<h2 style="font-family:Arial,sans-serif;font-size:13pt;font-weight:bold;color:#000000;margin:10px 0 6px 0;">${formatInline(line.slice(3))}</h2>`);
+      } else if (/^#{3,4}\s+/.test(line)) {
+        htmlParts.push(`<h3 style="font-family:Arial,sans-serif;font-size:11.5pt;font-weight:bold;color:#000000;margin:8px 0 4px 0;">${formatInline(line.replace(/^#{3,4}\s+/, ''))}</h3>`);
+      } else {
+        htmlParts.push(`<p style="font-family:Arial,sans-serif;font-size:11pt;line-height:1.5;color:#000000;margin:0 0 6px 0;">${formatInline(line)}</p>`);
+      }
+      i++;
+    }
+
+    return `<div style="font-family:Arial,sans-serif;font-size:11pt;color:#000000;">${htmlParts.join('')}</div>`;
+  };
+
+  const handleCopyAnswer = async () => {
+    if (!cleanText) return;
+    const plainClean = cleanText
+      .replace(/\[NAYAXA_CHART\][\s\S]*?\[\/NAYAXA_CHART\]/g, '[Grafik]')
+      .replace(/^(-{3,}|\*{3,}|_{3,})$/gm, '')
+      .replace(/^#{1,4}\s+/gm, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+      .trim();
+    const htmlContent = markdownToWordHtml(cleanText);
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([htmlContent], { type: 'text/html' }),
+            'text/plain': new Blob([plainClean], { type: 'text/plain' }),
+          }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(plainClean);
+      }
+      setCopiedAnswer(true);
+      onCopy?.('Jawaban berhasil disalin (siap paste rapi ke Word)!');
+      setTimeout(() => setCopiedAnswer(false), 2000);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(plainClean);
+        setCopiedAnswer(true);
+        onCopy?.('Jawaban disalin!');
+        setTimeout(() => setCopiedAnswer(false), 2000);
+      } catch {
+        onCopy?.('Gagal menyalin jawaban');
+      }
+    }
+  };
 
   // Defensive check: ensure text is a string
   const rawText = typeof msg.text === 'string' 
@@ -246,6 +490,42 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
   if (msg.role === 'user' && !cleanText) {
     cleanText = '*(Mengirimkan lampiran)*';
   }
+
+  const showConvertBar = isAssistantMsg && !isExportMode && cleanText.length > 0 && !cleanText.startsWith('Error:') && !cleanText.includes('sedang sibuk, silakan coba');
+
+  const renderConvertButtons = (pos: 'top' | 'bottom') => (
+    <div className={`${pos === 'top' ? 'mb-2.5 pb-2 border-b' : 'mt-2.5 pt-2 border-t'} border-slate-100 flex items-center justify-end gap-1.5`}>
+      <button
+        type="button"
+        onClick={handleCopyAnswer}
+        title="Salin jawaban ini"
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-50 text-slate-600 border border-slate-200/80 hover:bg-slate-100 transition-colors"
+      >
+        {copiedAnswer ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+        {copiedAnswer ? 'Tersalin' : 'Copy'}
+      </button>
+      <button
+        type="button"
+        onClick={() => handleConvertAnswer('word')}
+        disabled={convertingFmt !== null}
+        title="Convert jawaban ini menjadi file Word (.docx)"
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-blue-50/80 text-blue-700 border border-blue-200/70 hover:bg-blue-100 transition-colors disabled:opacity-50"
+      >
+        {convertingFmt === 'word' ? <RefreshCw size={11} className="animate-spin" /> : <FileText size={11} />}
+        Word
+      </button>
+      <button
+        type="button"
+        onClick={() => handleConvertAnswer('pdf')}
+        disabled={convertingFmt !== null}
+        title="Convert jawaban ini menjadi file PDF (.pdf)"
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-red-50/80 text-red-600 border border-red-200/70 hover:bg-red-100 transition-colors disabled:opacity-50"
+      >
+        {convertingFmt === 'pdf' ? <RefreshCw size={11} className="animate-spin" /> : <FileArchive size={11} />}
+        PDF
+      </button>
+    </div>
+  );
 
   return (
     <motion.div 
@@ -277,6 +557,8 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
             {isChecked ? <CheckSquare size={18} className="stroke-[3px]" /> : <Square size={18} />}
           </button>
         )}
+        <div ref={topSentinelRef} className="h-px w-full pointer-events-none" />
+        {showConvertBar && renderConvertButtons('top')}
         {/* Historical Thoughts */}
         {msg.role === 'assistant' && msg.thought && (
             <div className="mb-4 border-b border-slate-100 pb-3">
@@ -364,6 +646,9 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
             </div>
           </div>
         )}
+
+        {showConvertBar && !(isTopVisible && isBottomVisible) && renderConvertButtons('bottom')}
+        <div ref={bottomSentinelRef} className="h-px w-full pointer-events-none" />
 
         {msg.role === 'assistant' && hasProposalAction && (
           <div className="mt-4 p-3 bg-white border border-indigo-100 rounded-xl shadow-sm flex flex-col gap-3 relative overflow-hidden">
@@ -591,6 +876,17 @@ const [isDragging, setIsDragging] = useState(false);
   const sessionIdRef = useRef<string | null>(null);
   useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
 
+  const activeRegionRef = useRef<string>('Kabupaten Bogor, Provinsi Jawa Barat');
+  useEffect(() => {
+    if (isNayaxaSite || !isOpen) return;
+    api.wilayah.getActiveRegion().then((res: any) => {
+      if (res?.success && res?.data?.kota_kabupaten_nama) {
+        const prov = res.data.provinsi_nama ? `, Provinsi ${res.data.provinsi_nama}` : '';
+        activeRegionRef.current = `${res.data.kota_kabupaten_nama}${prov}`;
+      }
+    }).catch(() => {});
+  }, [isOpen, isNayaxaSite]);
+
   const fetchInsights = async () => {
     if (isNayaxaSite) return; // Completely decoupled from dashboard
     setLoadingInsights(true);
@@ -659,7 +955,7 @@ const [isDragging, setIsDragging] = useState(false);
       const res = await api.nayaxa.getHistoryBySession(sid);
       if (res.success) {
         setMessages(res.history.map((h: any) => ({ 
-          role: h.role, 
+          role: h.role === 'model' ? 'assistant' : h.role, 
           text: h.content, 
           brainUsed: h.brain_used, 
           created_at: h.created_at 
@@ -810,11 +1106,12 @@ const [isDragging, setIsDragging] = useState(false);
 
     setIsTyping(true);
     setCurrentSteps([]);
+    currentStepsRef.current = [];
     setThought('');
     setCurrentResponse('');
     setStartTime(Date.now());
     setThinkTime(0);
-    setShowThought(true);
+    setShowThought(false);
 
     const chatData = {
       message: msg,
@@ -830,12 +1127,22 @@ const [isDragging, setIsDragging] = useState(false);
       user_name: isNayaxaSite ? 'Pengguna' : (user?.instansi_singkatan ? `Staf ${user.instansi_singkatan}` : 'Pengguna Bapperida'),
       profil_id: isNayaxaSite ? null : user?.profil_pegawai_id,
       instansi_id: isNayaxaSite ? null : user?.instansi_id,
-      persona: activeMode
+      persona: activeMode,
+      active_region: activeRegionRef.current
     };
 
     const stop = api.nayaxa.chatStream(chatData, (event, data) => {
       if (event === 'step') {
-        // Proses seperti menghubungkan ke brain, mencari informasi di internet, dll diabaikan / tidak ditampilkan
+        const stepLabel = (data?.label || '').trim();
+        if (stepLabel) {
+          setCurrentSteps((prev) => {
+            if (prev.some((s: any) => s.label === stepLabel)) return prev;
+            const updated = prev.map((s: any) => ({ ...s, status: 'done' }));
+            const next = [...updated, { icon: data.icon || '⚡', label: stepLabel, status: 'in_progress' }];
+            currentStepsRef.current = next;
+            return next;
+          });
+        }
       } else if (event === 'message') {
         const chunk = data.text || '';
         setCurrentResponse(prev => prev + chunk);
@@ -857,6 +1164,7 @@ const [isDragging, setIsDragging] = useState(false);
         setIsTyping(false);
         isTypingRef.current = false;
         setCurrentSteps([]);
+    currentStepsRef.current = [];
         currentStepsRef.current = [];
         setCurrentResponse('');
         setThought('');
@@ -873,6 +1181,11 @@ const [isDragging, setIsDragging] = useState(false);
         setMessages(prev => [...prev, { role: 'assistant', text: (errorMsg.startsWith('BapAI') || errorMsg.startsWith('Bapperida AI') || errorMsg.startsWith('Nayaxa')) ? errorMsg : `Error: ${errorMsg}` }]);
         setIsTyping(false);
         isTypingRef.current = false;
+        setCurrentSteps([]);
+    currentStepsRef.current = [];
+        currentStepsRef.current = [];
+        setStartTime(null);
+        startTimeRef.current = null;
         abortFuncRef.current = null;
       }
     });
@@ -1050,8 +1363,19 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
       }
     };
     const onUp = () => setResizingDir(null);
-    if (resizingDir) { window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp); }
-    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    if (resizingDir) {
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = resizingDir === 'w' ? 'w-resize' : 'n-resize';
+      window.getSelection()?.removeAllRanges();
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    }
+    return () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
   }, [resizingDir]);
 
   useEffect(() => {
@@ -1119,13 +1443,15 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
             title="Tanya Nayaxa - Asisten AI Bapperida"
             drag
             dragMomentum={false}
-            dragElastic={0.05}
+            dragElastic={0}
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
             whileDrag={{ scale: 1.08 }}
             onDragStart={() => { hasDraggedNayaxaBtnRef.current = true; }}
             onDragEnd={() => { setTimeout(() => { hasDraggedNayaxaBtnRef.current = false; }, 150); }}
-            className="fixed bottom-24 right-4 sm:bottom-6 sm:right-6 z-[2500] w-14 h-14 sm:w-16 sm:h-16 bg-indigo-600 rounded-full shadow-2xl flex items-center justify-center text-white text-[16px] transition-transform hover:scale-105 active:scale-95 touch-none cursor-grab active:cursor-grabbing"
+            className="fixed bottom-24 right-4 sm:bottom-6 sm:right-6 z-[2500] w-14 h-14 sm:w-16 sm:h-16 bg-indigo-600 rounded-full shadow-2xl flex items-center justify-center text-white text-[16px] touch-none cursor-grab active:cursor-grabbing"
           >
-            <Sparkles size={28} className="sm:w-8 sm:h-8" />
+            <NayaxaLogoIcon size={30} className="sm:w-8 sm:h-8" />
           </motion.button>
         )}
       </AnimatePresence>
@@ -1151,12 +1477,12 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
             }}
           >
             {/* Resizing handles - Hidden on Mobile */}
-            <div className="hidden sm:block absolute left-0 top-0 w-1.5 h-full cursor-w-resize z-[100]" onMouseDown={() => setResizingDir('w')} />
-            <div className="hidden sm:block absolute left-0 top-0 w-full h-1.5 cursor-n-resize z-[100]" onMouseDown={() => setResizingDir('n')} />
+            <div className="hidden sm:block absolute left-0 top-0 w-1.5 h-full cursor-w-resize z-[100] select-none" onMouseDown={(e) => { e.preventDefault(); setResizingDir('w'); }} />
+            <div className="hidden sm:block absolute left-0 top-0 w-full h-1.5 cursor-n-resize z-[100] select-none" onMouseDown={(e) => { e.preventDefault(); setResizingDir('n'); }} />
 
             <div className="bg-indigo-600 p-4 transition-all flex items-center justify-between text-white cursor-pointer" onClick={() => setIsMinimized(!isMinimized)}>
               <div className="flex items-center gap-3">
-                <Sparkles size={20} /> 
+                <NayaxaLogoIcon size={22} /> 
                 <div className="flex flex-col">
                   <div className="flex items-center gap-1.5">
                     <h3 className="font-bold text-sm">{aiName}</h3>
@@ -1266,70 +1592,57 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                       </div>
                     ))}
                   {isTyping && (
-                    <div className="flex flex-col items-start gap-4 mb-6">
-                      <div className="max-w-[95%] p-5 bg-white border border-slate-100 rounded-2xl shadow-xl shadow-slate-200/20">
-                          
-                          {/* Collapsible Thought Section */}
-                          <div className="mb-4">
-                              <div 
-                                  onClick={() => setShowThought(!showThought)}
-                                  className="flex items-center gap-3 cursor-pointer text-[12px] font-bold text-indigo-600 hover:text-indigo-700 transition-colors mb-3"
-                              >
-                                  <div className="w-8 h-8 rounded-full bg-indigo-50 flex items-center justify-center">
-                                    <motion.div animate={{ rotate: showThought ? 180 : 0 }}>
-                                      <ChevronDown size={14} />
-                                    </motion.div>
-                                  </div>
-                                  <div className="flex-1 flex items-center justify-between">
-                                    <span>{thought ? `Proses Berpikir ${aiName}` : `${aiName} sedang menganalisis...`}</span>
-                                    <span className="text-[10px] font-mono text-slate-400 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-100">
-                                      {thinkTime}s
-                                    </span>
-                                  </div>
-                              </div>
-                              
-                              <AnimatePresence>
-                                  {(showThought && thought) && (
-                                      <motion.div 
-                                          initial={{ height: 0, opacity: 0 }}
-                                          animate={{ height: 'auto', opacity: 1 }}
-                                          exit={{ height: 0, opacity: 0 }}
-                                          className="overflow-hidden"
-                                      >
-                                          <div className="space-y-3 pl-4 border-l-2 border-indigo-100/50 mb-5 mt-2">
-                                              {thought && (
-                                                  <div className="flex gap-3">
-                                                    <div className="w-1 bg-indigo-200 rounded-full" />
-                                                    <div className="flex-1 text-[11px] leading-relaxed text-slate-500 font-medium italic whitespace-pre-wrap">
-                                                      {thought}
-                                                      <motion.span
-                                                        animate={{ opacity: [0, 1, 0] }}
-                                                        transition={{ duration: 0.8, repeat: Infinity }}
-                                                        className="inline-block w-1 h-3 ml-1 bg-indigo-400"
-                                                      />
-                                                    </div>
-                                                  </div>
-                                              )}
-                                              
-                                              {!currentResponse && (
-                                                <div className="flex items-center gap-2.5 text-[11px] text-indigo-400 font-bold bg-indigo-50/50 w-fit px-3 py-1.5 rounded-full border border-indigo-100/50">
-                                                    <Zap size={12} className="animate-pulse" />
-                                                    <span>SEDANG MERAMU JAWABAN TERBAIK...</span>
-                                                </div>
-                                              )}
-                                          </div>
-                                      </motion.div>
+                    <div className="flex flex-col items-start gap-3 mb-6">
+                      <div className="w-full max-w-[95%] p-4 bg-white border border-slate-200/80 rounded-2xl shadow-lg shadow-slate-200/30">
+                        {/* Progress Steps Checklist */}
+                        {currentSteps.length > 0 && (
+                          <div className="mb-3 p-3 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-2">
+                            {currentSteps.map((step: any, sIdx: number) => {
+                              const isDone = step.status === 'done' || !!currentResponse;
+                              return (
+                                <div key={sIdx} className="flex items-center gap-2.5 text-[12px]">
+                                  {isDone ? (
+                                    <CheckCircle size={14} className="text-emerald-500 shrink-0" />
+                                  ) : (
+                                    <RefreshCw size={13} className="text-indigo-600 animate-spin shrink-0" />
                                   )}
-                              </AnimatePresence>
+                                  <span className={isDone ? 'text-slate-400 line-through decoration-slate-300' : 'text-slate-800 font-semibold'}>
+                                    {step.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
+                        )}
 
-                          {currentResponse && (
-                            <div className="mt-4 pt-4 border-t border-slate-50 prose prose-sm prose-indigo max-w-none text-slate-700 leading-relaxed text-[15px]">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                  {currentResponse + '█'}
-                                </ReactMarkdown>
-                            </div>
-                          )}
+                        {/* Live Focus / Status Indicator Bar */}
+                        <div className="flex items-center justify-between gap-3 text-[12px]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {!currentResponse ? (
+                              <RefreshCw size={13} className="text-indigo-600 animate-spin shrink-0" />
+                            ) : (
+                              <Sparkles size={13} className="text-indigo-600 shrink-0" />
+                            )}
+                            <span className="text-slate-600 font-medium truncate">
+                              {currentResponse
+                                ? `${aiName} sedang menuliskan jawaban...`
+                                : (currentSteps.length > 0
+                                    ? currentSteps[currentSteps.length - 1].label
+                                    : `${aiName} sedang menelaah perintah...`)}
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200/60 shrink-0">
+                            {thinkTime}s
+                          </span>
+                        </div>
+
+                        {currentResponse && (
+                          <div className="mt-3 pt-3 border-t border-slate-100 prose prose-sm prose-indigo max-w-none text-slate-700 leading-relaxed text-[15px]">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {currentResponse + '█'}
+                            </ReactMarkdown>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1822,7 +2135,7 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
       </AnimatePresence>
 
       {previewFile && (
-        <DocumentViewerModal 
+        <NayaxaPreviewModal
           isOpen={true}
           onClose={() => setPreviewFile(null)}
           fileUrl={previewFile.url}

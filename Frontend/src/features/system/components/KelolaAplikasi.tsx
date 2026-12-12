@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '@/src/services/api';
+import { RegionManager } from './RegionManager';
 import { 
     Settings, Plus, Edit2, Trash2, CheckCircle2, 
     AlertCircle, Eye, EyeOff, Info, X, 
-    Save, Key, ShieldCheck, GripVertical
+    Save, Key, ShieldCheck, GripVertical, MapPin
 } from 'lucide-react';
 
 interface GeminiKey {
@@ -24,8 +25,8 @@ interface WidgetPrompt {
     is_active: number;
 }
 
-const KelolaAplikasi = ({ initialTab = 'keys' }: { initialTab?: 'keys' | 'prompts' }) => {
-    const [activeTab, setActiveTab] = useState<'keys' | 'prompts'>(initialTab);
+const KelolaAplikasi = ({ initialTab = 'keys' }: { initialTab?: 'keys' | 'prompts' | 'regions' }) => {
+    const [activeTab, setActiveTab] = useState<'keys' | 'prompts' | 'regions'>(initialTab);
 
     useEffect(() => {
         setActiveTab(initialTab);
@@ -358,13 +359,21 @@ const KelolaAplikasi = ({ initialTab = 'keys' }: { initialTab?: 'keys' | 'prompt
                     >
                         Prompt Widget
                     </button>
+                    <button 
+                        onClick={() => setActiveTab('regions')}
+                        className={`px-4 py-2 text-xs font-black uppercase tracking-wider rounded-lg transition-all inline-flex items-center gap-1.5 ${activeTab === 'regions' ? 'bg-white text-ppm-primary shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                    >
+                        <MapPin size={13} /> Region Aktif
+                    </button>
                 </div>
             </div>
 
             <div className="grid grid-cols-12 gap-8">
                 {/* Main Content: Table or Form */}
                 <div className="col-span-12 lg:col-span-8">
-                    {activeTab === 'keys' ? (
+                    {activeTab === 'regions' ? (
+                        <RegionManager onStatus={(type, message) => setStatus({ type, message })} />
+                    ) : activeTab === 'keys' ? (
                         showForm ? (
                             <form onSubmit={handleSubmit} className="bg-white rounded-2xl border-2 border-slate-100 p-6 animate-in slide-in-from-right-4 duration-300">
                                 <div className="flex justify-between items-center mb-6">

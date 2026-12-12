@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import ErrorBoundary from './features/common/components/ErrorBoundary';
 import { getSkpAlertsForUser, getDetailedStaffTunggakan } from './services/skpHelpers';
 
@@ -113,10 +113,22 @@ export default function App() {
   const [isDashboardSearching, setIsDashboardSearching] = useState(false);
   const [isDashboardSearchLoading, setIsDashboardSearchLoading] = useState(false);
 
+  const preSearchPageRef = useRef<string | null>(null);
+
   const handleTopBarSearchChange = useCallback((val: string) => {
     setDashboardSearchQuery(val);
     if (val.trim().length >= 2) {
-      setCurrentPage(prev => (prev !== 'dashboard' ? 'dashboard' : prev));
+      setCurrentPage(prev => {
+        if (prev !== 'dashboard') {
+          preSearchPageRef.current = prev;
+          return 'dashboard';
+        }
+        return prev;
+      });
+    } else if (val.trim().length === 0 && preSearchPageRef.current) {
+      const targetPage = preSearchPageRef.current;
+      preSearchPageRef.current = null;
+      setCurrentPage(prev => (prev === 'dashboard' ? targetPage : prev));
     }
   }, []);
   const [navTematikId, setNavTematikId] = useState<number | undefined>(() => {
@@ -464,6 +476,8 @@ export default function App() {
         return renderProtectedPage('kelola-aplikasi', <KelolaAplikasi initialTab="keys" />);
       case 'prompt-widget':
         return renderProtectedPage('prompt-widget', <KelolaAplikasi initialTab="prompts" />);
+      case 'region-aktif':
+        return renderProtectedPage('region-aktif', <KelolaAplikasi initialTab="regions" />);
       case 'petunjuk-teknis':
         return renderProtectedPage('petunjuk-teknis', <PetunjukTeknis />);
       case 'pengaturan-tema':
@@ -840,7 +854,7 @@ export default function App() {
             </div>
           </header>
 
-          <main className={`flex-1 overflow-y-auto w-full transition-all duration-300 relative z-10 ${['isi-kegiatan', 'kegiatan-per-orang', 'rekap-kegiatan', 'draft-jadwal', 'manajemen-dokumen', 'manajemen-surat', 'rpjpd'].includes(currentPage) ? 'p-0 pb-24 lg:pb-0' : 'px-4 lg:px-6 pt-2.5 lg:pt-3.5 pb-24 lg:pb-6'}`}>
+          <main className={`flex-1 overflow-y-auto w-full transition-all duration-300 relative z-10 ${['isi-kegiatan', 'kegiatan-per-orang', 'rekap-kegiatan', 'draft-jadwal', 'manajemen-dokumen', 'manajemen-surat', 'rpjpd', 'rpjmd-renstra'].includes(currentPage) ? 'p-0 pb-24 lg:pb-0' : 'px-4 lg:px-6 pt-2.5 lg:pt-3.5 pb-24 lg:pb-6'}`}>
             <div className="max-w-[1920px] mx-auto w-full">
               {activeAlerts.length > 0 && (
                 <div className="mb-3 p-4 bg-gradient-to-r from-rose-900 to-rose-950/95 border border-rose-500/30 text-white rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md shadow-rose-950/10 relative overflow-hidden">
