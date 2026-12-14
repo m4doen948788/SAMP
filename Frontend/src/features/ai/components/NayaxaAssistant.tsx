@@ -274,16 +274,19 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                 let finalUrl = linkUrl;
 
                 // --- UNIVERSAL PATH ALIGNMENT (v4.5.5) ---
-                const isLocalDev = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-                // Enterprise-grade backend resolution
-                const backendUrl = import.meta.env.VITE_NAYAXA_API_URL 
-                    ? import.meta.env.VITE_NAYAXA_API_URL.split('/api/')[0] 
-                    : (isLocalDev 
-                        ? `http://${window.location.hostname}:6001`
-                        : `${window.location.protocol}//${window.location.hostname}:6001`);
+                const backendUrl = NAYAXA_API_URL.replace(/\/+$/, '');
+                const nayaxaOrigin = (() => {
+                    try {
+                        return new URL(backendUrl, window.location.origin).origin;
+                    } catch {
+                        return window.location.origin;
+                    }
+                })();
 
-                // Case 1: Relative Path (e.g. /uploads/file.pdf)
-                if (finalUrl.startsWith('/api/') || finalUrl.startsWith('/uploads/') || finalUrl.startsWith('/outputs/') || finalUrl.startsWith('/export/')) {
+                // Case 1: Relative Path (e.g. /export/file.docx, /uploads/file.pdf, /api/nayaxa/export/file.docx)
+                if (finalUrl.startsWith('/api/nayaxa/')) {
+                    finalUrl = `${nayaxaOrigin}${finalUrl}`;
+                } else if (finalUrl.startsWith('/api/') || finalUrl.startsWith('/uploads/') || finalUrl.startsWith('/outputs/') || finalUrl.startsWith('/export/')) {
                     finalUrl = `${backendUrl}${finalUrl}`;
                 }
                 
@@ -291,12 +294,9 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                 else if (finalUrl.startsWith('http')) {
                     try {
                         const urlObj = new URL(finalUrl);
-                        // If it points to internal API/Uploads but wrong host/port, align it
-                        if (urlObj.pathname.includes('/api/') || urlObj.pathname.includes('/uploads/') || urlObj.pathname.includes('/outputs/') || urlObj.pathname.includes('/export/')) {
-                            // Only rewrite if host/port is different from intended backend
-                            if (urlObj.host !== `${window.location.hostname}:6001`) {
-                                finalUrl = `${backendUrl}${urlObj.pathname}${urlObj.search}`;
-                            }
+                        if (urlObj.pathname.includes('/uploads/') || urlObj.pathname.includes('/outputs/') || urlObj.pathname.includes('/export/')) {
+                            const cleanPath = urlObj.pathname.replace(/^\/api\/nayaxa/, '');
+                            finalUrl = `${backendUrl}${cleanPath}${urlObj.search}`;
                         }
                     } catch (e) {
                         console.error('URL Parsing Error:', e);
@@ -305,7 +305,7 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
                 
                 // Final Check: Fallback for localhost/127.0.0.1 string replacements
                 if (finalUrl.includes('localhost') || finalUrl.includes('127.0.0.1')) {
-                    finalUrl = finalUrl.replace(/(localhost|127\.0\.0\.1)(:\d+)?/, `${window.location.hostname}:6001`);
+                    finalUrl = finalUrl.replace(/https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/, backendUrl);
                 }
 
                 // Determine if it's a doc for preview
