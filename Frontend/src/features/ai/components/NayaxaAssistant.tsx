@@ -9,6 +9,16 @@ import remarkGfm from 'remark-gfm';
 import Mermaid from './Mermaid';
 import { NayaxaPreviewModal } from './NayaxaPreviewModal';
 
+/** Animasi 4 titik bergerak untuk indikator task yang sedang dikerjakan. */
+const FourDotsLoader = ({ className = 'text-slate-700 shrink-0' }: { className?: string }) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden="true">
+    <motion.circle cx="5.2" cy="5.2" r="1.75" animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1.2, repeat: Infinity, delay: 0 }} />
+    <motion.circle cx="10.8" cy="5.2" r="1.75" animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1.2, repeat: Infinity, delay: 0.3 }} />
+    <motion.circle cx="10.8" cy="10.8" r="1.75" animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1.2, repeat: Infinity, delay: 0.6 }} />
+    <motion.circle cx="5.2" cy="10.8" r="1.75" animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1.2, repeat: Infinity, delay: 0.9 }} />
+  </svg>
+);
+
 // --- CUSTOM NAYAXA LOGO ICON (Monogram N + Mini AI Bot Orb) ---
 const NayaxaLogoIcon = ({
   size = 24,
@@ -41,6 +51,33 @@ const NayaxaLogoIcon = ({
     <circle cx="23.5" cy="2.6" r="1.1" fill="currentColor" />
     <rect x="17" y="5.2" width="13" height="9.4" rx="4.7" fill="currentColor" />
     {/* Mata Bot */}
+    <circle cx="21.1" cy="9.9" r="1.25" fill={eyeColor} />
+    <circle cx="25.9" cy="9.9" r="1.25" fill={eyeColor} />
+  </svg>
+);
+
+/** Ikon kepala robot mini dari logo Nayaxa untuk indikator menulis jawaban. */
+const NayaxaRobotHeadIcon = ({
+  size = 15,
+  eyeColor = '#ffffff',
+  className = '',
+}: {
+  size?: number;
+  eyeColor?: string;
+  className?: string;
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="15.5 0.5 16 15.5"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    <line x1="23.5" y1="5.2" x2="23.5" y2="3.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    <circle cx="23.5" cy="2.6" r="1.1" fill="currentColor" />
+    <rect x="17" y="5.2" width="13" height="9.4" rx="4.7" fill="currentColor" />
     <circle cx="21.1" cy="9.9" r="1.25" fill={eyeColor} />
     <circle cx="25.9" cy="9.9" r="1.25" fill={eyeColor} />
   </svg>
@@ -382,7 +419,22 @@ const NayaxaMarkdownRenderer = React.memo(({ text, onCopy, onPreview }: { text: 
     );
 });
 
-const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, setMessages, onCopy, handleSend, onPreview, isExportMode, isChecked, onCheckToggle, aiName = 'Nayaxa' }: any) => {
+const STATIC_ACTION_LABELS: Record<string, string> = {
+  'Buatkan Ringkasan+Notulen': 'Ringkasan+Notulen',
+  'Buatkan Ringkasan+Notulen+Word': 'Ringkasan+Notulen+Word',
+  'notulen+word': 'Notulen+Word',
+};
+
+const resolveActionLabel = (actionVal: string, widgetPrompts: any[] = []): string => {
+  const val = (actionVal || '').trim();
+  if (!val) return '';
+  const match = widgetPrompts.find((wp: any) => (wp?.prompt || '').trim() === val || (wp?.label || '').trim() === val);
+  if (match?.label) return String(match.label).trim();
+  if (STATIC_ACTION_LABELS[val]) return STATIC_ACTION_LABELS[val];
+  return val;
+};
+
+const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, setMessages, onCopy, handleSend, onPreview, isExportMode, isChecked, onCheckToggle, aiName = 'Nayaxa', widgetPrompts = [] }: any) => {
   const [convertingFmt, setConvertingFmt] = useState<'word' | 'pdf' | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -582,6 +634,7 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
   const hasPdfAction = rawText.includes('[ACTION:NAVIGATE_LAPORAN_PDF]');
   const hasProposalAction = rawText.includes('[PROPOSAL_ACTION:kerjakan]');
   
+  const fileActionMatches = Array.from(rawText.matchAll(/\[FILE:\s*([\s\S]*?)\s*->\s*ACTION:\s*([\s\S]*?)\]/gi));
   let cleanText = rawText
     .replace(/\[FILE:[\s\S]*?ACTION:[\s\S]*?\]/gi, '')
     .replace('[ACTION:NAVIGATE_LAPORAN_PDF]', '')
@@ -590,7 +643,12 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
     .trim();
 
   if (msg.role === 'user' && !cleanText) {
-    cleanText = '*(Mengirimkan lampiran)*';
+    if (fileActionMatches.length > 0) {
+      const uniqueLabels = Array.from(new Set(fileActionMatches.map(m => resolveActionLabel(m[2] || '', widgetPrompts)).filter(Boolean)));
+      cleanText = uniqueLabels.join(', ') || '*(Mengirimkan lampiran)*';
+    } else {
+      cleanText = '*(Mengirimkan lampiran)*';
+    }
   }
 
   const showConvertBar = isAssistantMsg && !isExportMode && cleanText.length > 0 && !cleanText.startsWith('Error:') && !cleanText.includes('sedang sibuk, silakan coba');
@@ -1196,8 +1254,11 @@ const [isDragging, setIsDragging] = useState(false);
     });
 
     const msg = fileInstructions ? `${fileInstructions}\n${text}` : text;
+    const fallbackActionText = attachments.length > 0
+      ? (Array.from(new Set(attachments.map(a => resolveActionLabel(a.action || widgetPrompts[0]?.prompt || 'Analisis', widgetPrompts)).filter(Boolean))).join(', ') || '*(Mengirimkan lampiran)*')
+      : '';
     
-    setMessages(prev => [...prev, { role: 'user', text: text || (attachments.length > 0 ? "*(Mengirimkan lampiran)*" : ""), files: attachments.map(a => ({ name: a.name, url: a.base64, type: a.mimeType })) }]);
+    setMessages(prev => [...prev, { role: 'user', text: text.trim() ? text : fallbackActionText, files: attachments.map(a => ({ name: a.name, url: a.base64, type: a.mimeType })) }]);
     
     // Force scroll to bottom after user sends message
     setTimeout(() => {
@@ -1277,8 +1338,8 @@ const [isDragging, setIsDragging] = useState(false);
         fetchSessions();
       } else if (event === 'error') {
         let errorMsg = data.message || '';
-        if (errorMsg.includes('503') || errorMsg.includes('high demand') || errorMsg.includes('Service Unavailable') || errorMsg.includes('GoogleGenerativeAI')) {
-          errorMsg = `${aiName} sedang sibuk, silakan coba beberapa saat lagi.`;
+        if (/gemini|deepseek|googlegenerativeai|openai|503|502|504|429|high demand|service unavailable|empty visible response|timeout/i.test(errorMsg)) {
+          errorMsg = `${aiName} sedang sibuk, coba beberapa saat lagi.`;
         }
         setMessages(prev => [...prev, { role: 'assistant', text: (errorMsg.startsWith('BapAI') || errorMsg.startsWith('Bapperida AI') || errorMsg.startsWith('Nayaxa')) ? errorMsg : `Error: ${errorMsg}` }]);
         setIsTyping(false);
@@ -1672,6 +1733,7 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                                  onPreview={handlePreview}
                                  isExportMode={isExportMode}
                                  isChecked={checkedMessages.has(idx)}
+                                 widgetPrompts={widgetPrompts}
                                  onCheckToggle={(i: number) => {
                                    const next = new Set(checkedMessages);
                                    if (next.has(i)) next.delete(i);
@@ -1696,14 +1758,22 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                           <div className="mb-3 p-3 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-2">
                             {currentSteps.map((step: any, sIdx: number) => {
                               const isDone = step.status === 'done' || !!currentResponse;
+                              const isPending = !isDone && step.status === 'pending';
                               return (
                                 <div key={sIdx} className="flex items-center gap-2.5 text-[12px]">
                                   {isDone ? (
-                                    <CheckCircle size={14} className="text-emerald-500 shrink-0" />
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="text-slate-400 shrink-0" aria-hidden="true">
+                                      <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.35" />
+                                      <path d="M5.2 8.2L7.1 10.1L10.9 6.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                                    </svg>
+                                  ) : isPending ? (
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="text-slate-400 shrink-0" aria-hidden="true">
+                                      <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.35" />
+                                    </svg>
                                   ) : (
-                                    <RefreshCw size={13} className="text-indigo-600 animate-spin shrink-0" />
+                                    <FourDotsLoader />
                                   )}
-                                  <span className={isDone ? 'text-slate-400 line-through decoration-slate-300' : 'text-slate-800 font-semibold'}>
+                                  <span className={isDone ? 'text-slate-400' : isPending ? 'text-slate-600 font-medium' : 'text-slate-800 font-semibold'}>
                                     {step.label}
                                   </span>
                                 </div>
@@ -1716,9 +1786,9 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                         <div className="flex items-center justify-between gap-3 text-[12px]">
                           <div className="flex items-center gap-2 min-w-0">
                             {!currentResponse ? (
-                              <RefreshCw size={13} className="text-indigo-600 animate-spin shrink-0" />
+                              <FourDotsLoader />
                             ) : (
-                              <Sparkles size={13} className="text-indigo-600 shrink-0" />
+                              <NayaxaRobotHeadIcon size={15} className="text-indigo-600 shrink-0" />
                             )}
                             <span className="text-slate-600 font-medium truncate">
                               {currentResponse
