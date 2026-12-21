@@ -712,6 +712,8 @@ export const api = {
       return () => controller.abort();
     },
     exportSelected: (messages: string[], filename?: string, format: 'word' | 'pdf' = 'word') => nayaxaRequest('/export-selected', 'POST', { messages, filename, format }),
+    saveEditedDocx: (content: string, filename?: string) => nayaxaRequest('/export/save-edited-docx', 'POST', { content, filename }),
+    reviseDocx: (content: string, instruction: string, filename?: string) => nayaxaRequest('/export/revise-docx', 'POST', { content, instruction, filename }),
     knowledge: {
       getAll: () => nayaxaRequest('/knowledge'),
       create: (data: any) => nayaxaRequest('/knowledge', 'POST', data),

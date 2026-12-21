@@ -144,7 +144,7 @@ export const resolveMenuIcon = (item: MenuItem, size = 26) => {
   if (name.includes('geografis') || page === 'olah-data-geografis') return <MapPin size={size} />;
   if (name.includes('rekap manual') || page === 'olah-data-manual') return <Table size={size} />;
   if (name.includes('komparasi') || page === 'olah-data-komparasi') return <GitCompare size={size} />;
-  if (name.includes('update & merge') || name.includes('merge') || page === 'olah-data-update') return <Combine size={size} />;
+  if (name.includes('sanding') || name.includes('update & merge') || name.includes('merge') || page === 'olah-data-update') return <Combine size={size} />;
   if (name.includes('verifikasi') || page === 'olah-data-verifikasi') return <ShieldCheck size={size} />;
   if (name.includes('olah data') || page === 'olah-data') return <FileSpreadsheet size={size} />;
 

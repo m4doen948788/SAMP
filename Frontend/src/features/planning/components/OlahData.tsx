@@ -21,6 +21,7 @@ import {
   CheckSquare
 } from 'lucide-react';
 import { API_URL, api } from '@/src/services/api';
+import SandingDataPanel from './SandingDataPanel';
 
 interface FileInspectResult {
   sheetNames: string[];
@@ -63,6 +64,7 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
   const fileInputRef2 = useRef<HTMLInputElement>(null);
 
   // Update & Merge Data States
+  const [updateSubMode, setUpdateSubMode] = useState<'sanding' | 'merge' | 'kamus'>('sanding');
   const [updateSourceType, setUpdateSourceType] = useState<'single_file' | 'two_files'>('single_file');
   const [targetKeyColIdx, setTargetKeyColIdx] = useState<number>(-1);
   const [targetKeyColIdx2, setTargetKeyColIdx2] = useState<number>(-1);
@@ -141,6 +143,7 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
   const [customGroupFilters, setCustomGroupFilters] = useState<{[key: number]: string[]}>({});
   const [fetchingUniqueValues, setFetchingUniqueValues] = useState<{[key: number]: boolean}>({});
   const [filterSearchQueries, setFilterSearchQueries] = useState<{[key: number]: string}>({});
+  const filterInputRefs = useRef<{[key: number]: HTMLInputElement | null}>({});
 
   // Unified column ordering state for update & merge mode
   const [updateColumnOrder, setUpdateColumnOrder] = useState<Array<{ type: 'target' | 'source', colIdx: number }>>([]);
@@ -220,6 +223,9 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
     setCustomGroupFilters({});
     setFetchingUniqueValues({});
     setFilterSearchQueries({});
+    Object.values(filterInputRefs.current).forEach(el => {
+      if (el) el.value = '';
+    });
     setFillDown(false);
     setSelectedTemplateId('');
     setNewTemplateName('');
@@ -557,7 +563,15 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
     const colPos = activeCols.indexOf(colIdx);
     if (colPos === -1) return;
 
-    // 2. Fetch new unique values for all subsequent columns sequentially
+    // 2a. Upward cascade: filter columns ABOVE colPos based on the current column selection
+    for (let i = 0; i < colPos; i++) {
+      const targetColIdx = activeCols[i];
+      const upwardFilters: {[key: string]: string[]} = checked.length > 0 ? { [colIdx]: checked } : {};
+      const targetChecked = await fetchUniqueValuesWithFilters(targetColIdx, upwardFilters, nextFilters, undefined, isSourceCard);
+      nextFilters = { ...nextFilters, [targetColIdx]: targetChecked, [`t_${targetColIdx}`]: targetChecked };
+    }
+
+    // 2b. Downward cascade: fetch new unique values for all subsequent columns sequentially
     for (let i = colPos + 1; i < activeCols.length; i++) {
       const targetColIdx = activeCols[i];
       const activeFilters: {[key: string]: string[]} = {};
@@ -1277,6 +1291,24 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
         )}
       </div>
 
+      {/* Error or Success notification (Top) */}
+      {status.type && (
+        <div className={`mb-4 p-4 rounded-xl flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300 shadow-sm
+          ${status.type === 'success' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-800'}
+        `}>
+          <div className="shrink-0 mt-0.5">
+            {status.type === 'success' ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
+          </div>
+          <div className="flex-1">
+            <p className="text-[10px] font-black uppercase tracking-wider mb-0.5">{status.type === 'success' ? 'Berhasil' : 'Kesalahan'}</p>
+            <p className="text-xs font-bold opacity-90 leading-relaxed">{status.message}</p>
+          </div>
+          <button onClick={() => setStatus({ type: null, message: '' })} className="shrink-0 opacity-40 hover:opacity-100 p-1 text-sm font-black">
+            &times;
+          </button>
+        </div>
+      )}
+
       {/* Main card */}
       <div className="bg-white rounded-2xl shadow-xl border border-slate-100/80 overflow-hidden">
         {/* State 1: Upload File */}
@@ -1409,7 +1441,7 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                     : 'border-transparent text-slate-400 hover:text-slate-600'}
                 `}
               >
-                ⚡ Update & Merge Data
+                ⚡ Sanding, Update & Merge Data
               </button>
             </div>
 
@@ -1839,6 +1871,54 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                   {/* MODE D: UPDATE DATA SETUP */}
                   {mode === 'update' && (
                     <div className="space-y-4">
+                      {/* Sub-mode switcher: Sanding Multi-File vs Update & Merge vs Kamus Frasa */}
+                      <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setUpdateSubMode('sanding')}
+                          className={`py-1.5 px-1.5 text-[10px] font-extrabold rounded-md transition-all ${
+                            updateSubMode === 'sanding'
+                              ? 'bg-white text-indigo-700 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-800'
+                          }`}
+                        >
+                          🔍 Sanding & Coret
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUpdateSubMode('merge')}
+                          className={`py-1.5 px-1.5 text-[10px] font-extrabold rounded-md transition-all ${
+                            updateSubMode === 'merge'
+                              ? 'bg-white text-ppm-slate-light shadow-sm'
+                              : 'text-slate-600 hover:text-slate-800'
+                          }`}
+                        >
+                          🔄 Update Kolom
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUpdateSubMode('kamus')}
+                          className={`py-1.5 px-1.5 text-[10px] font-extrabold rounded-md transition-all ${
+                            updateSubMode === 'kamus'
+                              ? 'bg-white text-indigo-700 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-800'
+                          }`}
+                        >
+                          📚 Kamus Frasa
+                        </button>
+                      </div>
+
+                      {updateSubMode !== 'merge' ? (
+                        <SandingDataPanel
+                          activeSubTab={updateSubMode === 'kamus' ? 'kamus' : 'sanding'}
+                          inspectResult={inspectResult}
+                          tempFileName={tempFileName}
+                          selectedSheet={selectedSheet}
+                          headerRowIdx={headerRowIdx}
+                          onStatus={setStatus}
+                        />
+                      ) : (
+                        <div className="space-y-4">
                       {/* Sumber File Selector Toggle */}
                       <div>
                         <label className="block text-[9px] font-bold text-slate-500 mb-1">
@@ -2249,6 +2329,8 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                           Proses & Unduh Excel Update
                         </button>
                       </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2372,14 +2454,30 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                               ? updateColumnOrder.map(item => ({ colIdx: item.colIdx, isSource: item.type === 'source' }))
                               : customGroupCols.map(c => ({ colIdx: c, isSource: false }));
 
-                            let nextFilters = { ...customGroupFilters };
-                            for (const card of cards) {
+                            const allAlreadyChecked = cards.length > 0 && cards.every(card => {
                               const cacheKey = card.isSource ? `s_${card.colIdx}` : `t_${card.colIdx}`;
-                              let vals = columnUniqueValues[cacheKey] || columnUniqueValues[card.colIdx];
-                              if (!vals || vals.length === 0) {
-                                vals = await fetchUniqueValuesWithFilters(card.colIdx, {}, nextFilters, undefined, card.isSource);
+                              const vals = columnUniqueValues[cacheKey] || columnUniqueValues[card.colIdx] || [];
+                              const checked = customGroupFilters[cacheKey] || customGroupFilters[card.colIdx] || [];
+                              if (vals.length === 0) return false;
+                              const checkedSet = new Set(checked);
+                              return vals.every(v => checkedSet.has(v));
+                            });
+
+                            let nextFilters = { ...customGroupFilters };
+                            if (allAlreadyChecked) {
+                              for (const card of cards) {
+                                const cacheKey = card.isSource ? `s_${card.colIdx}` : `t_${card.colIdx}`;
+                                nextFilters = { ...nextFilters, [cacheKey]: [], [card.colIdx]: [] };
                               }
-                              nextFilters = { ...nextFilters, [cacheKey]: vals, [card.colIdx]: vals };
+                            } else {
+                              for (const card of cards) {
+                                const cacheKey = card.isSource ? `s_${card.colIdx}` : `t_${card.colIdx}`;
+                                let vals = columnUniqueValues[cacheKey] || columnUniqueValues[card.colIdx];
+                                if (!vals || vals.length === 0) {
+                                  vals = await fetchUniqueValuesWithFilters(card.colIdx, {}, nextFilters, undefined, card.isSource);
+                                }
+                                nextFilters = { ...nextFilters, [cacheKey]: vals, [card.colIdx]: vals };
+                              }
                             }
                             setCustomGroupFilters(nextFilters);
                           }}
@@ -2506,20 +2604,49 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                                 </div>
                               ) : (
                                 <div className="flex-1 flex flex-col overflow-hidden">
-                                  {/* Input Pencarian Nilai */}
-                                  <input
-                                    type="text"
-                                    value={filterSearchQueries[colIdx] || ''}
-                                    onChange={(e) => setFilterSearchQueries(prev => ({ ...prev, [colIdx]: e.target.value }))}
-                                    placeholder="Cari kriteria..."
-                                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 focus:outline-none focus:border-ppm-slate-light focus:ring-1 focus:ring-ppm-slate-light text-[10px] font-semibold mb-2 shrink-0 bg-slate-50/50 placeholder:text-slate-400 transition-all text-slate-700"
-                                  />
+                                  {/* Input Pencarian Nilai (uncontrolled agar ketik instan, aktif saat Enter) */}
+                                  <div className="relative mb-2 shrink-0">
+                                    <input
+                                      ref={(el) => { filterInputRefs.current[colIdx] = el; }}
+                                      type="text"
+                                      defaultValue={filterSearchQueries[colIdx] || ''}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          const val = e.currentTarget.value;
+                                          setFilterSearchQueries(prev => ({ ...prev, [colIdx]: val }));
+                                        }
+                                      }}
+                                      placeholder="Cari kriteria (tekan Enter)..."
+                                      className="w-full h-8 px-2.5 pr-7 rounded-lg border border-slate-200 focus:outline-none focus:border-ppm-slate-light focus:ring-1 focus:ring-ppm-slate-light text-[10px] font-semibold bg-slate-50/50 placeholder:text-slate-400 transition-all text-slate-700"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const val = filterInputRefs.current[colIdx]?.value || '';
+                                        setFilterSearchQueries(prev => ({ ...prev, [colIdx]: val }));
+                                      }}
+                                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-ppm-slate-light"
+                                      title="Cari (Enter)"
+                                    >
+                                      <Search size={12} />
+                                    </button>
+                                  </div>
 
-                                  {/* Select All / Clear buttons */}
+                                  {/* Select All (toggle) / Clear buttons */}
                                   <div className="flex gap-2 mb-2 shrink-0">
                                     <button
                                       type="button"
-                                      onClick={() => updateFiltersForCol(colIdx, Array.from(new Set([...checkedFilters, ...filteredVals])), isSource)}
+                                      onClick={() => {
+                                        const checkedSet = new Set(checkedFilters);
+                                        const allFilteredChecked = filteredVals.length > 0 && filteredVals.every(v => checkedSet.has(v));
+                                        if (allFilteredChecked) {
+                                          const filteredSet = new Set(filteredVals);
+                                          updateFiltersForCol(colIdx, checkedFilters.filter(v => !filteredSet.has(v)), isSource);
+                                        } else {
+                                          updateFiltersForCol(colIdx, Array.from(new Set([...checkedFilters, ...filteredVals])), isSource);
+                                        }
+                                      }}
                                       className="text-[9px] font-bold text-ppm-slate-light hover:underline flex items-center gap-0.5"
                                     >
                                       Pilih Semua
@@ -2536,34 +2663,47 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
                                   
                                   {/* Checklist items */}
                                   <div className="flex-1 overflow-y-auto space-y-1 pr-1 border border-slate-100 rounded-lg p-1.5 bg-slate-50/50">
-                                    {filteredVals.map(val => {
-                                      const isChecked = checkedFilters.includes(val);
-                                      const displayVal = val === '' ? '(Kosong)' : val;
+                                    {(() => {
+                                      const checkedSet = new Set(checkedFilters);
+                                      const displayedVals = filteredVals.slice(0, 200);
                                       return (
-                                        <label 
-                                          key={val} 
-                                          className={`flex items-center gap-1.5 p-1 rounded text-[10px] font-semibold cursor-pointer transition-all
-                                            ${isChecked ? 'bg-white text-slate-700 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}
-                                          `}
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            checked={isChecked}
-                                            onChange={(e) => {
-                                              let nextChecked = [];
-                                              if (e.target.checked) {
-                                                nextChecked = [...checkedFilters, val];
-                                              } else {
-                                                nextChecked = checkedFilters.filter(v => v !== val);
-                                              }
-                                              updateFiltersForCol(colIdx, nextChecked, isSource);
-                                            }}
-                                            className="w-3 h-3 rounded border-slate-300 text-ppm-slate-light focus:ring-ppm-slate-light"
-                                          />
-                                          <span className="truncate" title={displayVal}>{displayVal}</span>
-                                        </label>
+                                        <>
+                                          {displayedVals.map(val => {
+                                            const isChecked = checkedSet.has(val);
+                                            const displayVal = val === '' ? '(Kosong)' : val;
+                                            return (
+                                              <label 
+                                                key={val} 
+                                                className={`flex items-center gap-1.5 p-1 rounded text-[10px] font-semibold cursor-pointer transition-all
+                                                  ${isChecked ? 'bg-white text-slate-700 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}
+                                                `}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  checked={isChecked}
+                                                  onChange={(e) => {
+                                                    let nextChecked = [];
+                                                    if (e.target.checked) {
+                                                      nextChecked = [...checkedFilters, val];
+                                                    } else {
+                                                      nextChecked = checkedFilters.filter(v => v !== val);
+                                                    }
+                                                    updateFiltersForCol(colIdx, nextChecked, isSource);
+                                                  }}
+                                                  className="w-3 h-3 rounded border-slate-300 text-ppm-slate-light focus:ring-ppm-slate-light"
+                                                />
+                                                <span className="truncate" title={displayVal}>{displayVal}</span>
+                                              </label>
+                                            );
+                                          })}
+                                          {filteredVals.length > 200 && (
+                                            <div className="text-[9px] text-amber-700 bg-amber-50 p-1.5 rounded text-center font-semibold">
+                                              Menampilkan 200 dari {filteredVals.length} item. Gunakan pencarian (tekan Enter) untuk menyaring lebih spesifik.
+                                            </div>
+                                          )}
+                                        </>
                                       );
-                                    })}
+                                    })()}
                                   </div>
                                 </div>
                               )}
@@ -2822,24 +2962,6 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
               </div>
             </div>
 
-            {/* Error or Success notification */}
-            {status.type && (
-              <div className={`mt-4 p-4 rounded-xl flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300
-                ${status.type === 'success' ? 'bg-emerald-50 border border-emerald-100 text-emerald-800' : 'bg-rose-50 border border-rose-100 text-rose-800'}
-              `}>
-                <div className="shrink-0 mt-0.5">
-                  {status.type === 'success' ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
-                </div>
-                <div className="flex-1">
-                  <p className="text-[10px] font-black uppercase tracking-wider mb-0.5">{status.type === 'success' ? 'Berhasil' : 'Kesalahan'}</p>
-                  <p className="text-xs font-bold opacity-90 leading-relaxed">{status.message}</p>
-                </div>
-                <button onClick={() => setStatus({ type: null, message: '' })} className="shrink-0 opacity-40 hover:opacity-100 p-1 text-sm font-black">
-                  &times;
-                </button>
-              </div>
-            )}
-
             {/* Action buttons */}
             <div className="mt-4 pt-4 border-t border-slate-100 flex gap-4">
               <button
@@ -2863,6 +2985,24 @@ const OlahData = ({ initialMode }: OlahDataProps) => {
           </div>
         )}
       </div>
+
+      {/* Error or Success notification (Top) */}
+      {status.type && (
+        <div className={`mb-4 p-4 rounded-xl flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300 shadow-sm
+          ${status.type === 'success' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-800'}
+        `}>
+          <div className="shrink-0 mt-0.5">
+            {status.type === 'success' ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
+          </div>
+          <div className="flex-1">
+            <p className="text-[10px] font-black uppercase tracking-wider mb-0.5">{status.type === 'success' ? 'Berhasil' : 'Kesalahan'}</p>
+            <p className="text-xs font-bold opacity-90 leading-relaxed">{status.message}</p>
+          </div>
+          <button onClick={() => setStatus({ type: null, message: '' })} className="shrink-0 opacity-40 hover:opacity-100 p-1 text-sm font-black">
+            &times;
+          </button>
+        </div>
+      )}
 
       {/* Library Selection Modal */}
       {showLibraryModal && (

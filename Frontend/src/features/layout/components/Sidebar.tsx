@@ -193,7 +193,7 @@ const Sidebar = ({ onNavigate, isOpen, onClose, currentPage }: {
             const komparasiSub = menus.find((m: MenuItem) => m.action_page === 'olah-data-komparasi');
             const updateSubmenu: MenuItem = {
               id: 127,
-              nama_menu: 'Update & Merge Data',
+              nama_menu: 'Sanding, Update & Merge Data',
               tipe: 'menu2',
               aplikasi_external_id: null,
               action_page: 'olah-data-update',

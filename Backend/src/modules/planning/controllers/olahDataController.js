@@ -3,6 +3,56 @@ const pool = require('../../../config/db');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const {
+  normRegion,
+  normalizeEntityText,
+  buildEntityVariants,
+  buildPhraseLookup,
+  resolveActivityKey,
+  applySandingToWorkbookBuffer,
+} = require('../helpers/sandingMatcher');
+
+let phraseTableReady = false;
+async function ensurePhraseGroupsTable() {
+  if (phraseTableReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS olah_data_phrase_groups (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      urusan VARCHAR(150) NOT NULL,
+      instansi VARCHAR(150) NOT NULL DEFAULT '',
+      label VARCHAR(255) NOT NULL,
+      phrases JSON NOT NULL,
+      created_by INT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  const [cntRows] = await pool.query('SELECT COUNT(*) AS cnt FROM olah_data_phrase_groups');
+  if (cntRows[0].cnt === 0) {
+    const seeds = [
+      ['Pendidikan', 'Dinas Pendidikan', 'Rehabilitasi Ruang Kelas', ['Rehabilitasi Ruang Kelas', 'Rehabilitasi Ruang Kelas SD', 'Rehabilitasi Ruang Kelas SD Negeri', 'Rehabilitasi Ruang Kelas SMP', 'Rehabilitasi Ruang Kelas SMP Negeri', 'Rehabilitasi bertingkat Ruang Kelas SDN', 'Rehab Ruang Kelas', 'Rehab Bertingkat', 'Rehabilitasi Bertingkat', 'Revitalisasi Ruang Kelas', 'Revitalisasi Ruang Kelas (Tidak Bertingkat)', 'Revitalisasi', 'Revitalisasi/Rehabilitasi', 'Rehabilitasi', 'Rehabiliitasi Ruang Kelas']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Ruang Kelas Baru (RKB)', ['Pembangunan Ruang Kelas Baru', 'Pembangunan Ruang Kelas Baru (RKB)', 'Pembangunan Ruang Kelas Baru SD', 'Pembangunan Ruang Kelas Baru SD Negeri', 'Pembangunan Ruang Kelas Baru SMP', 'Pembangunan Ruang Kelas Baru SMP Negeri', 'Pembangunan Ruang Kelas Baru SMP Negeri (RKB LANJUTAN LANTAI 2)', 'Ruang Kelas Baru', 'Ruang Kelas Baru (RKB)', 'RKB']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Kamar Mandi / WC / Toilet', ['Pembangunan Kamar Mandi', 'Pembangunan Kamar Mandi SD', 'Pembangunan Kamar Mandi SD Negeri', 'Pembangunan Kamar Mandi SMP', 'Pembangunan Kamar Mandi SMP Negeri', 'Pembangunan Toilet', 'Pembangunan Toilet SD Negeri', 'Pembangunan Toilet SMP Negeri', 'Pembangunan KM / WC', 'Pembangunan KM/WC']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Rehabilitasi Kamar Mandi / WC / Toilet', ['Rehabilitasi Kamar Mandi', 'Rehabilitasi Kamar Mandi SD', 'Rehabilitasi Kamar Mandi SD Negeri', 'Rehabilitasi Kamar Mandi SMP', 'Rehabilitasi Toilet', 'Rehabilitasi KM / WC', 'Rehabilitasi KM/WC']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Pagar Sekolah', ['Pembangunan Pagar', 'Pembangunan Pagar SD', 'Pembangunan Pagar SD Negeri', 'Pembangunan Pagar SMP', 'Pembangunan Pagar SMP Negeri', 'Pembangun Pagar SD Negeri', 'Pembangunan Pemagaran', 'Pemagaran']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Turap / TPT Sekolah', ['Pembangunan TPT', 'Pembangunan TPT SD', 'Pembangunan TPT SD Negeri', 'Pembangunan TPT SMP', 'Pembangunan Turap (TPT) SD Negeri']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Perpustakaan', ['Pembangunan Perpustakaan', 'Pembangunan Perpustakaan Sekolah SD Negeri', 'Pembangunan Ruang Perpus', 'Pembangunan Ruang Perpustakaan']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Rehabilitasi Perpustakaan', ['Rehabilitasi Perpustakaan', 'Rehabilitasi Ruang Perpustakaan', 'Rehabilitasi Ruang Perpustakaan SD Negeri', 'Rehab Perpustakaan', 'Rehab Ruang Perpustakaan', 'Rehabiilitasi Perpustakaan']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Rehabilitasi Ruang Guru / Kepsek / TU', ['Rehabilitasi Ruang Guru', 'Rehabilitasi Ruang Kepsek', 'Rehabilitasi Ruang Guru/Kepala Sekolah/TU SD Negeri', 'Rehabilitasi Ruang Guru / Kepala Sekolah SD']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Lapangan Sekolah', ['Pembangunan Lapangan', 'Pembangunan Lapangan SD Negeri', 'Pembangunan Lapangan SMP Negeri']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan Laboratorium', ['Pembangunan Lab', 'Pembangunan Ruang Lab', 'Pembangunan Ruang Lab. IPA', 'Pembangunan Ruang Lab. KOMPUTER', 'Pembangunan Ruang Laboratoriun', 'Pembangunan Laboratorium SMP Negeri']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pembangunan USB / UGB', ['Pembangunan UGB / USB', 'Pembangunan Unit Gedung Baru (UGB)', 'Pembangunan Unit Sekolah Baru (USB) SD Negeri', 'Pembangunan Unit Sekolah Baru (USB) SMP Negeri']],
+      ['Pendidikan', 'Dinas Pendidikan', 'Pengadaan Mebel / Meubelair', ['Pengadaan Mebel Ruang Kelas SD Negeri', 'Pengadaan Mebel Ruang Kelas SD', 'Pengadaan Mebel Ruang Kelas SMP', 'Pengadaan Meubelair Ruang Kelas SD Negeri', 'Pengadaan Meubelair Ruang Kelas SMP Negeri']],
+    ];
+    for (const [u, inst, lbl, ph] of seeds) {
+      await pool.query(
+        'INSERT INTO olah_data_phrase_groups (urusan, instansi, label, phrases) VALUES (?, ?, ?, ?)',
+        [u, inst, lbl, JSON.stringify(ph)]
+      );
+    }
+  }
+  phraseTableReady = true;
+}
 
 // Inisialisasi global cache memory untuk menyimpan baris data excel hasil parsing
 if (!global.excelCache) {
@@ -2296,6 +2346,249 @@ class OlahDataController {
     } catch (err) {
       console.error('[OlahDataController] updateExcel error:', err);
       return res.status(500).json({ success: false, message: 'Gagal memutakhirkan data Excel.', error: err.message });
+    }
+  }
+
+  // ==========================================
+  // KAMUS FRASA MANUAL (PER URUSAN / INSTANSI)
+  // ==========================================
+  async getPhraseGroups(req, res) {
+    try {
+      await ensurePhraseGroupsTable();
+      const { urusan, instansi } = req.query;
+      let query = 'SELECT id, urusan, instansi, label, phrases, created_at, updated_at FROM olah_data_phrase_groups WHERE 1=1';
+      const params = [];
+      if (urusan && urusan !== 'ALL') {
+        query += ' AND urusan = ?';
+        params.push(urusan);
+      }
+      if (instansi && instansi !== 'ALL') {
+        query += ' AND instansi = ?';
+        params.push(instansi);
+      }
+      query += ' ORDER BY urusan ASC, instansi ASC, label ASC';
+      const [rows] = await pool.query(query, params);
+      return res.json({ success: true, data: rows });
+    } catch (err) {
+      console.error('[OlahDataController] getPhraseGroups error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal mengambil daftar kamus frasa.' });
+    }
+  }
+
+  async createPhraseGroup(req, res) {
+    try {
+      await ensurePhraseGroupsTable();
+      const { urusan, instansi = '', label, phrases } = req.body;
+      if (!urusan || !label || !Array.isArray(phrases) || phrases.length === 0) {
+        return res.status(400).json({ success: false, message: 'Urusan, label standar, dan minimal 1 frasa wajib diisi.' });
+      }
+      const userId = req.user ? req.user.id : null;
+      const cleanPhrases = [...new Set(phrases.map(p => String(p || '').trim()).filter(Boolean))];
+      const [result] = await pool.query(
+        'INSERT INTO olah_data_phrase_groups (urusan, instansi, label, phrases, created_by) VALUES (?, ?, ?, ?, ?)',
+        [String(urusan).trim(), String(instansi).trim(), String(label).trim(), JSON.stringify(cleanPhrases), userId]
+      );
+      return res.json({ success: true, id: result.insertId, message: 'Kelompok frasa berhasil ditambahkan.' });
+    } catch (err) {
+      console.error('[OlahDataController] createPhraseGroup error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal menyimpan kelompok frasa.' });
+    }
+  }
+
+  async updatePhraseGroup(req, res) {
+    try {
+      await ensurePhraseGroupsTable();
+      const { id } = req.params;
+      const { urusan, instansi = '', label, phrases } = req.body;
+      if (!urusan || !label || !Array.isArray(phrases) || phrases.length === 0) {
+        return res.status(400).json({ success: false, message: 'Urusan, label standar, dan minimal 1 frasa wajib diisi.' });
+      }
+      const cleanPhrases = [...new Set(phrases.map(p => String(p || '').trim()).filter(Boolean))];
+      await pool.query(
+        'UPDATE olah_data_phrase_groups SET urusan = ?, instansi = ?, label = ?, phrases = ? WHERE id = ?',
+        [String(urusan).trim(), String(instansi).trim(), String(label).trim(), JSON.stringify(cleanPhrases), id]
+      );
+      return res.json({ success: true, message: 'Kelompok frasa berhasil diperbarui.' });
+    } catch (err) {
+      console.error('[OlahDataController] updatePhraseGroup error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal memperbarui kelompok frasa.' });
+    }
+  }
+
+  async deletePhraseGroup(req, res) {
+    try {
+      await ensurePhraseGroupsTable();
+      const { id } = req.params;
+      await pool.query('DELETE FROM olah_data_phrase_groups WHERE id = ?', [id]);
+      return res.json({ success: true, message: 'Kelompok frasa berhasil dihapus.' });
+    } catch (err) {
+      console.error('[OlahDataController] deletePhraseGroup error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal menghapus kelompok frasa.' });
+    }
+  }
+
+  // ==========================================
+  // SANDING DATA MULTI-FILE & CORET BARIS
+  // ==========================================
+  async sandingExcel(req, res) {
+    try {
+      const {
+        tempFileName1,
+        sheetName1,
+        processAllSheets1 = false,
+        headerRowIndex1 = 0,
+        targetKeyCols1 = [],
+        targetKeyCol2 = -1,
+        targetRegionMode = 'none',
+        sources = [],
+        usePhraseDict = true,
+        urusanFilter = 'ALL',
+        instansiFilter = 'ALL',
+        entityMatchMode = 'flexible',
+        previewOnly = false,
+      } = req.body;
+
+      if (!tempFileName1) {
+        return res.status(400).json({ success: false, message: 'Harap unggah File Target terlebih dahulu.' });
+      }
+      if (!processAllSheets1 && !sheetName1) {
+        return res.status(400).json({ success: false, message: 'Harap pilih Sheet Target atau centang Proses Semua Sheet.' });
+      }
+      if (!Array.isArray(targetKeyCols1) || targetKeyCols1.length === 0 || targetKeyCol2 < 0) {
+        return res.status(400).json({ success: false, message: 'Harap pilih minimal 1 Kolom Entitas/Sekolah dan 1 Kolom Usulan/Kegiatan pada File Target.' });
+      }
+      if (!Array.isArray(sources) || sources.length === 0) {
+        return res.status(400).json({ success: false, message: 'Harap tambahkan minimal 1 File Sumber Sandingan.' });
+      }
+
+      // 1. Load Phrase Dictionary from DB if enabled
+      let phraseLookup = null;
+      if (usePhraseDict) {
+        await ensurePhraseGroupsTable();
+        let q = 'SELECT id, urusan, instansi, label, phrases FROM olah_data_phrase_groups WHERE 1=1';
+        const p = [];
+        if (urusanFilter && urusanFilter !== 'ALL') {
+          q += ' AND urusan = ?';
+          p.push(urusanFilter);
+        }
+        if (instansiFilter && instansiFilter !== 'ALL') {
+          q += ' AND instansi = ?';
+          p.push(instansiFilter);
+        }
+        const [phraseRows] = await pool.query(q, p);
+        phraseLookup = buildPhraseLookup(phraseRows);
+      }
+
+      // 2. Build reference records from all source files (each with its own manual column mapping)
+      const refByRegion = new Map();
+      const globalRefs = [];
+
+      for (const src of sources) {
+        if (!src.tempFileName || !src.sheetName || src.keyCol1 < 0 || src.keyCol2 < 0) continue;
+        const srcResult = await resolveFileBufferAndRows(
+          src.tempFileName,
+          src.sheetName,
+          src.headerRowIndex || 0,
+          src.fillDown === true || src.fillDown === 'true'
+        );
+
+        const hOffset = parseInt(src.headerRowIndex || 0, 10) + 2; // 1-based Excel row of first dataRow
+        const rows = srcResult.dataRows || [];
+        let currentRegion = '';
+
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          if (!r) continue;
+
+          if (src.regionCol !== undefined && src.regionCol >= 0 && r[src.regionCol]) {
+            currentRegion = String(r[src.regionCol]).trim();
+          }
+
+          const entityRaw = r[src.keyCol1] !== undefined && r[src.keyCol1] !== null
+            ? String(r[src.keyCol1]).trim()
+            : '';
+          if (!entityRaw) continue;
+
+          const actPrimary = r[src.keyCol2] !== undefined && r[src.keyCol2] !== null
+            ? String(r[src.keyCol2]).trim()
+            : '';
+          const actFallback = (src.keyCol2Fallback !== undefined && src.keyCol2Fallback >= 0 && r[src.keyCol2Fallback])
+            ? String(r[src.keyCol2Fallback]).trim()
+            : '';
+
+          const activityKey = resolveActivityKey(actPrimary, actFallback, phraseLookup);
+          if (!activityKey) continue;
+
+          const variants = buildEntityVariants(entityRaw);
+          if (variants.length === 0) continue;
+
+          const record = {
+            sourceLabel: src.sourceLabel || src.tempFileName,
+            sheetName: src.sheetName,
+            rowNum: hOffset + i,
+            entityRaw,
+            entityLower: entityRaw.toLowerCase(),
+            entityNorm: normalizeEntityText(entityRaw),
+            variants,
+            activityRaw: actPrimary || actFallback,
+            activityKey,
+          };
+
+          globalRefs.push(record);
+          const regKey = normRegion(currentRegion);
+          if (!refByRegion.has(regKey)) refByRegion.set(regKey, []);
+          refByRegion.get(regKey).push(record);
+        }
+      }
+
+      if (globalRefs.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tidak ada data referensi valid yang terbaca dari file-file sumber. Periksa kembali baris header dan pilihan kolomnya.'
+        });
+      }
+
+      // 3. Read target file buffer from os.tmpdir()
+      const safeTargetName = tempFileName1.replace(/[^a-zA-Z0-9_.-]/g, '');
+      const targetPath = path.join(os.tmpdir(), safeTargetName);
+      if (!fs.existsSync(targetPath)) {
+        return res.status(404).json({ success: false, message: 'File target sudah kadaluarsa. Harap unggah ulang.' });
+      }
+      const targetBuffer = await fs.promises.readFile(targetPath);
+
+      const result = await applySandingToWorkbookBuffer(targetBuffer, {
+        processAllSheets: Boolean(processAllSheets1),
+        sheetName: sheetName1,
+        headerRowIndex: headerRowIndex1,
+        targetKeyCols1,
+        targetKeyCol2,
+        targetRegionMode,
+        refByRegion,
+        globalRefs,
+        phraseLookup,
+        entityMatchMode,
+        previewOnly: Boolean(previewOnly),
+      });
+
+      if (previewOnly) {
+        return res.json({
+          success: true,
+          totalReferenceRows: globalRefs.length,
+          totalRowsScanned: result.totalRowsScanned,
+          totalMatched: result.totalMatched,
+          matchBySource: result.matchBySource,
+          samples: result.samples,
+        });
+      }
+
+      const outFilename = `Hasil_Sanding_Tercoret_${Date.now()}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${outFilename}"`);
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+      return res.send(result.buffer);
+    } catch (err) {
+      console.error('[OlahDataController] sandingExcel error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal memproses penyandingan data Excel.', error: err.message });
     }
   }
 }

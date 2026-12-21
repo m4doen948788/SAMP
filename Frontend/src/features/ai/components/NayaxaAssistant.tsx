@@ -1803,13 +1803,20 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                           </span>
                         </div>
 
-                        {currentResponse && (
-                          <div className="mt-3 pt-3 border-t border-slate-100 prose prose-sm prose-indigo max-w-none text-slate-700 leading-relaxed text-[15px]">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                              {currentResponse + '█'}
-                            </ReactMarkdown>
-                          </div>
-                        )}
+                        {currentResponse && (() => {
+                          const visibleStreaming = currentResponse
+                            .replace(/<(?:thought|thinking|think)>[\s\S]*?<\/(?:thought|thinking|think)>/gi, '')
+                            .replace(/<(?:thought|thinking|think)>[\s\S]*?(?=#{1,4}\s)/gi, '')
+                            .replace(/<(?:thought|thinking|think)>[\s\S]*$/gi, '')
+                            .trim();
+                          return visibleStreaming ? (
+                            <div className="mt-3 pt-3 border-t border-slate-100 prose prose-sm prose-indigo max-w-none text-slate-700 leading-relaxed text-[15px]">
+                              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                {visibleStreaming + '█'}
+                              </ReactMarkdown>
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
                   )}

@@ -15,7 +15,14 @@ router.post('/inspect', verifyToken, upload.single('file'), ctrl.inspectExcel);
 router.post('/process', verifyToken, upload.single('file'), ctrl.processExcel);
 router.post('/compare', verifyToken, ctrl.compareExcel);
 router.post('/update-data', verifyToken, ctrl.updateExcel);
+router.post('/sanding-data', verifyToken, ctrl.sandingExcel);
 router.post('/unique-values', verifyToken, upload.single('file'), ctrl.getUniqueValues);
+
+// Kamus Frasa (per Urusan / Instansi) routes
+router.get('/phrases', verifyToken, ctrl.getPhraseGroups);
+router.post('/phrases', verifyToken, ctrl.createPhraseGroup);
+router.put('/phrases/:id', verifyToken, ctrl.updatePhraseGroup);
+router.delete('/phrases/:id', verifyToken, ctrl.deletePhraseGroup);
 
 // Template management routes
 router.get('/templates', verifyToken, ctrl.getTemplates);
