@@ -434,7 +434,7 @@ const resolveActionLabel = (actionVal: string, widgetPrompts: any[] = []): strin
   return val;
 };
 
-const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, setMessages, onCopy, handleSend, onPreview, isExportMode, isChecked, onCheckToggle, aiName = 'Nayaxa', widgetPrompts = [] }: any) => {
+const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, setMessages, onCopy, handleSend, onPreview, aiName = 'Nayaxa', widgetPrompts = [] }: any) => {
   const [convertingFmt, setConvertingFmt] = useState<'word' | 'pdf' | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -651,7 +651,7 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
     }
   }
 
-  const showConvertBar = isAssistantMsg && !isExportMode && cleanText.length > 0 && !cleanText.startsWith('Error:') && !cleanText.includes('sedang sibuk, silakan coba');
+  const showConvertBar = isAssistantMsg && cleanText.length > 0 && !cleanText.startsWith('Error:') && !cleanText.includes('sedang sibuk, silakan coba');
 
   const renderConvertButtons = (pos: 'top' | 'bottom') => (
     <div className={`${pos === 'top' ? 'mb-2.5 pb-2 border-b' : 'mt-2.5 pt-2 border-t'} border-slate-100 flex items-center justify-end gap-1.5`}>
@@ -700,23 +700,6 @@ const MessageItem = React.memo(({ msg, idx, isLocationEnabled, handleEnableGPS, 
           ? 'bg-indigo-600 text-white rounded-tr-sm shadow-md shadow-indigo-200' 
           : 'bg-white text-black border border-slate-100 shadow-sm rounded-tl-sm'
       }`}>
-        {isExportMode && (
-          <button 
-            type="button" 
-            onClick={(e) => {
-              e.stopPropagation();
-              onCheckToggle(idx);
-            }}
-            className={`absolute -top-2 -right-2 p-1.5 rounded-xl transition-all shadow-lg z-20 ${
-              isChecked 
-                ? 'bg-indigo-600 text-white border-2 border-white scale-110' 
-                : 'bg-white text-slate-400 border border-slate-200 hover:text-indigo-600 hover:scale-105'
-            }`}
-            title="Pilih pesan untuk diekspor"
-          >
-            {isChecked ? <CheckSquare size={18} className="stroke-[3px]" /> : <Square size={18} />}
-          </button>
-        )}
         <div ref={topSentinelRef} className="h-px w-full pointer-events-none" />
         {showConvertBar && renderConvertButtons('top')}
         {/* Historical Thoughts */}
@@ -894,10 +877,6 @@ const [isDragging, setIsDragging] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSessions, setSelectedSessions] = useState<Set<string>>(new Set());
-  const [isExportMode, setIsExportMode] = useState(false);
-  const [checkedMessages, setCheckedMessages] = useState<Set<number>>(new Set());
-  const [exportingWord, setExportingWord] = useState(false);
-  const [showExportList, setShowExportList] = useState(false);
   const abortFuncRef = useRef<(() => void) | null>(null);
   const [thinkingBrain, setThinkingBrain] = useState<string | null>(null);
   const [lastBrainUsed, setLastBrainUsed] = useState<string | null>(null);
@@ -906,6 +885,46 @@ const [isDragging, setIsDragging] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [width, setWidth] = useState(() => Number(localStorage.getItem('nayaxa_width')) || 400);
   const [height, setHeight] = useState(() => Number(localStorage.getItem('nayaxa_height')) || 580);
+  const [nayaxaMode, setNayaxaMode] = useState<'flash' | 'analyst'>('flash');
+  const nayaxaModeRef = useRef<'flash' | 'analyst'>('flash');
+  const [showModeMenu, setShowModeMenu] = useState(false);
+  const [hoveredModeInfo, setHoveredModeInfo] = useState<'flash' | 'analyst' | null>(null);
+  const modeDropdownRef = useRef<HTMLDivElement>(null);
+  const infoDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSelectNayaxaMode = useCallback((nextMode: 'flash' | 'analyst') => {
+    setNayaxaMode(nextMode);
+    nayaxaModeRef.current = nextMode;
+    setShowModeMenu(false);
+    setHoveredModeInfo(null);
+  }, []);
+
+  const handleModeInfoEnter = useCallback((m: 'flash' | 'analyst') => {
+    if (infoDelayRef.current) clearTimeout(infoDelayRef.current);
+    infoDelayRef.current = setTimeout(() => {
+      setHoveredModeInfo(m);
+    }, 150);
+  }, []);
+
+  const handleModeInfoLeave = useCallback(() => {
+    if (infoDelayRef.current) {
+      clearTimeout(infoDelayRef.current);
+      infoDelayRef.current = null;
+    }
+    setHoveredModeInfo(null);
+  }, []);
+
+  useEffect(() => {
+    if (!showModeMenu) return;
+    const onOutside = (e: MouseEvent) => {
+      if (modeDropdownRef.current && !modeDropdownRef.current.contains(e.target as Node)) {
+        setShowModeMenu(false);
+        handleModeInfoLeave();
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [showModeMenu, handleModeInfoLeave]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [resizingDir, setResizingDir] = useState<'w' | 'n' | null>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -1291,7 +1310,8 @@ const [isDragging, setIsDragging] = useState(false);
       profil_id: isNayaxaSite ? null : user?.profil_pegawai_id,
       instansi_id: isNayaxaSite ? null : user?.instansi_id,
       persona: activeMode,
-      active_region: activeRegionRef.current
+      active_region: activeRegionRef.current,
+      mode: nayaxaModeRef.current
     };
 
     const stop = api.nayaxa.chatStream(chatData, (event, data) => {
@@ -1663,7 +1683,6 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                     GPS AKTIF
                   </motion.div>
                 )}
-                <button onClick={(e) => { e.stopPropagation(); setIsExportMode(!isExportMode); }} className={`p-1 rounded transition-all ${isExportMode ? 'bg-yellow-400 text-slate-900 font-bold scale-110 shadow-sm' : 'hover:bg-white/20'}`} title="Mode Centang Ekspor Word"><CheckSquare size={18}/></button>
                 <button onClick={(e) => { e.stopPropagation(); const next = !showHistory; setShowHistory(next); if (next) fetchSessions(); }} className="p-1 hover:bg-white/20 rounded" title="Riwayat Chat"><FileText size={18}/></button>
                 <button onClick={(e) => { e.stopPropagation(); startNewChat(); }} className="p-1 hover:bg-white/20 rounded" title="Chat Baru"><Plus size={18}/></button>
                 <X className="w-5 h-5 ml-2" onClick={(e) => { e.stopPropagation(); setIsOpen(false); }} />
@@ -1731,15 +1750,7 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                                  onCopy={showLocalToast}
                                  handleSend={handleSend}
                                  onPreview={handlePreview}
-                                 isExportMode={isExportMode}
-                                 isChecked={checkedMessages.has(idx)}
                                  widgetPrompts={widgetPrompts}
-                                 onCheckToggle={(i: number) => {
-                                   const next = new Set(checkedMessages);
-                                   if (next.has(i)) next.delete(i);
-                                   else next.add(i);
-                                   setCheckedMessages(next);
-                                 }}
                                  aiName={aiName}
                                />
                              );
@@ -2028,198 +2039,7 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                   )}
                 </AnimatePresence>
 
-                {/* --- EXPORT SELECTION MODAL --- */}
-                <AnimatePresence>
-                  {showExportList && (
-                    <div className="absolute inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-                      <motion.div 
-                        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                        className="bg-white w-full max-w-md h-[85vh] rounded-[32px] shadow-2xl flex flex-col overflow-hidden border border-white/20"
-                      >
-                        {/* Header */}
-                        <div className="p-6 border-b flex items-center justify-between bg-slate-50/50">
-                          <div>
-                            <h3 className="font-black text-slate-800 text-xl flex items-center gap-2">
-                              <div className="p-1.5 bg-indigo-100 rounded-lg text-indigo-600">
-                                <FileText size={20} />
-                              </div>
-                              Daftar Pesan
-                            </h3>
-                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-[0.1em] mt-1">Total {messages.length} balon chat tersedia</p>
-                          </div>
-                          <button 
-                            onClick={() => setShowExportList(false)}
-                            className="p-2.5 hover:bg-slate-200 rounded-full transition-all text-slate-400 hover:text-slate-600 active:scale-90"
-                          >
-                            <X size={20} />
-                          </button>
-                        </div>
-
-                        {/* Quick Actions */}
-                        <div className="px-6 py-3 bg-white border-b flex gap-2 overflow-x-auto no-scrollbar">
-                          <button 
-                            onClick={() => {
-                              const aiIndices = messages.map((m, i) => m.role === 'assistant' ? i : -1).filter(i => i !== -1);
-                              setCheckedMessages(new Set(aiIndices));
-                            }}
-                            className="whitespace-nowrap px-4 py-2 bg-indigo-600 text-white rounded-2xl text-[11px] font-extrabold shadow-md shadow-indigo-100 hover:bg-indigo-700 transition-all active:scale-95"
-                          >
-                            Pilih Semua AI
-                          </button>
-                          <button 
-                            onClick={() => setCheckedMessages(new Set())}
-                            className="whitespace-nowrap px-4 py-2 bg-slate-100 text-slate-600 rounded-2xl text-[11px] font-extrabold hover:bg-slate-200 transition-all active:scale-95"
-                          >
-                            Hapus Pilihan
-                          </button>
-                        </div>
-
-                        {/* List */}
-                        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/50">
-                          {messages.map((m, idx) => {
-                            const isChecked = checkedMessages.has(idx);
-                            const textSnippet = typeof m.text === 'string' ? m.text : (m.text?.text || '');
-                            const firstLine = textSnippet.split('\n')[0].trim().substring(0, 80) + (textSnippet.length > 80 ? '...' : '');
-
-                            return (
-                              <div 
-                                key={idx} 
-                                onClick={() => {
-                                  const next = new Set(checkedMessages);
-                                  if (next.has(idx)) next.delete(idx);
-                                  else next.add(idx);
-                                  setCheckedMessages(next);
-                                }}
-                                className={`p-4 rounded-3xl border-2 transition-all cursor-pointer flex items-center gap-4 ${
-                                  isChecked 
-                                    ? 'bg-white border-indigo-500 shadow-md ring-4 ring-indigo-500/5' 
-                                    : 'bg-white border-slate-100 hover:border-indigo-200'
-                                }`}
-                              >
-                                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
-                                  m.role === 'user' ? 'bg-indigo-50 text-indigo-600' : 'bg-emerald-50 text-emerald-600'
-                                }`}>
-                                  {m.role === 'user' ? <Users size={18} /> : <Sparkles size={18} />}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className={`text-[10px] font-black uppercase tracking-wider mb-1 ${m.role === 'user' ? 'text-indigo-600' : 'text-emerald-600'}`}>
-                                    {m.role === 'user' ? 'Pertanyaan Anda' : 'Jawaban Nayaxa'}
-                                  </p>
-                                  <p className="text-[13px] text-slate-600 truncate font-medium">
-                                    {firstLine || '(Berisi lampiran/file)'}
-                                  </p>
-                                </div>
-                                <div className={`shrink-0 transition-all ${isChecked ? 'text-indigo-600 scale-110' : 'text-slate-200'}`}>
-                                  {isChecked ? <CheckCircle size={24} className="fill-indigo-600 text-white" /> : <Square size={24} />}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {/* Footer Action */}
-                        <div className="p-6 border-t bg-white shadow-[0_-4px_20px_rgba(0,0,0,0.04)]">
-                          <button 
-                            disabled={checkedMessages.size === 0 || exportingWord}
-                            onClick={async () => {
-                              setShowExportList(false);
-                              // Wait a bit for modal to close, then trigger export
-                              setTimeout(() => {
-                                const exportBtn = document.getElementById('btn-execute-export');
-                                if (exportBtn) (exportBtn as any).click();
-                              }, 100);
-                            }}
-                            className="w-full py-4 bg-indigo-600 text-white rounded-[24px] text-[15px] font-black shadow-xl shadow-indigo-200 disabled:opacity-50 disabled:bg-slate-300 transition-all active:scale-95 flex items-center justify-center gap-2.5"
-                          >
-                            {exportingWord ? <RefreshCw size={20} className="animate-spin" /> : <Zap size={20} className="fill-white" />}
-                            Cetak {checkedMessages.size} Pesan Terpilih
-                          </button>
-                        </div>
-                      </motion.div>
-                    </div>
-                  )}
-                </AnimatePresence>
-
                 <div className="p-4 bg-white border-t border-slate-100 shadow-[0_-4px_12px_rgba(0,0,0,0.03)]">
-                  {isExportMode && (
-                    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="p-3 mb-3 bg-yellow-50 border border-yellow-200 rounded-2xl flex items-center justify-between gap-2 shadow-sm">
-                      <div className="flex items-center gap-2 text-yellow-800">
-                        <CheckSquare size={16} className="text-yellow-600 shrink-0" />
-                        <span className="text-xs font-bold">
-                          {checkedMessages.size} pesan dipilih
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button 
-                          onClick={() => setShowExportList(true)}
-                          className="px-3 py-1.5 bg-white border border-yellow-300 text-yellow-700 rounded-xl text-[11px] font-bold hover:bg-yellow-100 transition-all flex items-center gap-1.5 shadow-sm"
-                        >
-                          <FileText size={14} /> Lihat Daftar
-                        </button>
-                        <button 
-                          id="btn-execute-export"
-                          type="button" 
-                          onClick={async () => {
-                            if (checkedMessages.size === 0) {
-                              showLocalToast('Pilih minimal 1 pesan untuk dicetak!');
-                              return;
-                            }
-                            setExportingWord(true);
-                            try {
-                              const selectedTexts = messages
-                                .filter((_, idx) => checkedMessages.has(idx))
-                                .map(m => typeof m.text === 'string' ? m.text : (m.text?.text || ''));
-                              const res = await api.nayaxa.exportSelected(selectedTexts, 'Hasil_Pilihan_Obrolan.docx');
-                              if (res && res.success && res.download_url) {
-                                // Construct absolute URL if relative
-                                const downloadUrl = res.download_url.startsWith('http') 
-                                  ? res.download_url 
-                                  : `${NAYAXA_API_URL}${res.download_url}`;
-                                
-                                // Direct Download Method: Use a hidden anchor tag with download attribute
-                                const link = document.createElement('a');
-                                link.href = downloadUrl;
-                                // Open in a new tab so that if the download fails (e.g. 404), the user doesn't navigate away and lose React state
-                                link.target = '_blank';
-                                // We don't set download attribute here because res.download() in backend 
-                                // already sends Content-Disposition: attachment
-                                document.body.appendChild(link);
-                                link.click();
-                                link.remove();
-
-                                showLocalToast('File Word berhasil diekspor & diunduh!');
-                                setIsExportMode(false);
-                                setCheckedMessages(new Set());
-                              } else {
-                                showLocalToast(res.error || res.message || 'Gagal mengekspor file Word.');
-                              }
-                            } catch (err: any) {
-                              showLocalToast('Terjadi kesalahan saat mengekspor.');
-                            } finally {
-                              setExportingWord(false);
-                            }
-                          }}
-                          disabled={checkedMessages.size === 0 || exportingWord}
-                          className="px-3 py-1.5 bg-yellow-500 hover:bg-yellow-600 active:scale-95 text-white font-bold text-xs rounded-xl shadow-md transition-all disabled:opacity-40 flex items-center gap-1.5"
-                        >
-                          {exportingWord ? <RefreshCw size={12} className="animate-spin shrink-0" /> : <FileText size={12} className="shrink-0" />}
-                          {exportingWord ? 'Mengekspor...' : 'Cetak Word'}
-                        </button>
-                        <button 
-                          type="button" 
-                          onClick={() => {
-                            setIsExportMode(false);
-                            setCheckedMessages(new Set());
-                          }}
-                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-xl transition-all"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    </motion.div>
-                  )}
                   <div className="flex flex-wrap items-center gap-2 mb-3">
                     {selectedFiles.map((f, i) => (
                       <div key={i} className="group relative flex flex-col gap-1 bg-slate-100 hover:bg-indigo-50 p-2 px-3 rounded-2xl text-indigo-700 font-bold border border-slate-200 hover:border-indigo-200 transition-all shadow-sm">
@@ -2264,6 +2084,73 @@ Mohon perbaiki dokumen tersebut sesuai instruksi di atas dan berikan hasilnya da
                         </select>
                       </div>
                     ))}
+                  </div>
+                  {/* Mode Dropdown (Minimalist Monochrome) */}
+                  <div ref={modeDropdownRef} className="relative inline-block mb-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowModeMenu(prev => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                    >
+                      <ChevronUp size={13} className={`text-slate-400 transition-transform duration-150 ${showModeMenu ? 'rotate-180' : ''}`} />
+                      <span className="font-medium text-slate-700">{aiName}</span>
+                      <span className="text-slate-400">{nayaxaMode === 'analyst' ? 'Analis' : 'Flash'}</span>
+                    </button>
+
+                    {showModeMenu && (
+                      <div className="absolute bottom-full left-0 mb-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50">
+                        <div className="px-3 py-1 text-[11px] font-medium text-slate-400">Model</div>
+                        {([
+                          {
+                            id: 'flash' as const,
+                            label: 'Flash',
+                            desc: 'Cepat dan ringkas untuk pertanyaan harian, pencarian data, serta pembuatan dokumen & grafik.'
+                          },
+                          {
+                            id: 'analyst' as const,
+                            label: 'Analis',
+                            desc: 'Analisis mendalam lintas sumber dengan perencanaan langkah, perhitungan detail (RAB/teknik), dan verifikasi otomatis.'
+                          }
+                        ]).map((opt) => {
+                          const isSelected = nayaxaMode === opt.id;
+                          return (
+                            <div
+                              key={opt.id}
+                              onClick={() => handleSelectNayaxaMode(opt.id)}
+                              className={`relative px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                isSelected ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className={`text-xs ${isSelected ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                                  {aiName}
+                                </span>
+                                <span className="text-xs text-slate-400">{opt.label}</span>
+                                <span
+                                  onClick={(e) => e.stopPropagation()}
+                                  onMouseEnter={() => handleModeInfoEnter(opt.id)}
+                                  onMouseLeave={handleModeInfoLeave}
+                                  className="inline-flex items-center justify-center text-slate-400 hover:text-slate-700 p-0.5 cursor-help"
+                                >
+                                  <Info size={12} />
+                                </span>
+                              </div>
+                              {isSelected && <Check size={14} className="text-slate-700 shrink-0" />}
+
+                              {hoveredModeInfo === opt.id && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute left-full bottom-0 ml-2 w-56 p-2.5 rounded-lg bg-slate-900 text-slate-100 text-[11px] leading-relaxed shadow-xl z-50 pointer-events-none"
+                                >
+                                  <div className="font-semibold text-white mb-0.5">{aiName} {opt.label}</div>
+                                  <div className="text-slate-300">{opt.desc}</div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <form onSubmit={handleSend} className="relative flex items-center gap-2">
                     <input type="file" ref={fileInputRef} className="hidden" onChange={(e: any) => handleFiles(Array.from(e.target.files))} multiple />
