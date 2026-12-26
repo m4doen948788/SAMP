@@ -705,3 +705,16 @@
     --tw-shadow-color: color-mix(in srgb, var(--theme-secondary, #2563eb) 20%, transparent) !important;
   }
 }
+
+/* PWA Safe-Area & Overscroll Support */
+html, body {
+  overscroll-behavior-y: contain;
+}
+
+.pwa-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pwa-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

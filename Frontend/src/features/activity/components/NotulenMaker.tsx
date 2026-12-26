@@ -332,7 +332,8 @@ export default function NotulenMaker({ onNavigate, initialKegiatanId }: { onNavi
                             <div className="text-center font-bold text-xl mb-6 uppercase underline">Notulen Rapat</div>
                             
                             {/* Notulen Metadata Table */}
-                            <table className="w-full mb-8 text-[11pt]">
+                            <div className="overflow-x-auto mb-8">
+                            <table className="w-full text-[11pt]">
                                 <tbody>
                                     <tr>
                                         <td className="w-32 py-1 align-top">Agenda</td>
@@ -351,6 +352,7 @@ export default function NotulenMaker({ onNavigate, initialKegiatanId }: { onNavi
                                     </tr>
                                 </tbody>
                             </table>
+                            </div>
 
                             {/* Main Content */}
                             <div 

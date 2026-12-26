@@ -1330,8 +1330,34 @@ const MonthlyTableContent = React.memo(({
     headerHeight, dayNamesShort,
     isSummaryExpanded, setIsSummaryExpanded, activeCell,
     searchTerm, setSearchTerm,
-    onSelectPegawaiDetail
+    onSelectPegawaiDetail,
+    currentUserProfilId,
+    currentUserName,
+    mobileStaffId,
+    setMobileStaffId
 }: any) => {
+    const [mobileSelectedDay, setMobileSelectedDay] = useState<number>(() =>
+        month === tMonth && year === tYear ? tDay : 1
+    );
+
+    const isSelfStaff = useCallback((p: any) => {
+        if (!p) return false;
+        if (currentUserProfilId && Number(p.profil_id) === Number(currentUserProfilId)) return true;
+        if (currentUserName && String(p.nama_lengkap || '').trim().toLowerCase() === String(currentUserName).trim().toLowerCase()) return true;
+        return false;
+    }, [currentUserProfilId, currentUserName]);
+
+    const activeMobileStaff = useMemo(() => {
+        if (!filteredData || filteredData.length === 0) return null;
+        if (mobileStaffId !== null) {
+            const picked = filteredData.find((p: any) => p.profil_id === mobileStaffId);
+            if (picked) return picked;
+        }
+        return filteredData.find((p: any) => isSelfStaff(p)) || filteredData[0];
+    }, [filteredData, mobileStaffId, isSelfStaff]);
+
+    const firstDayOffset = useMemo(() => new Date(year, month - 1, 1).getDay(), [year, month]);
+
     return (
         <div className="space-y-1.5">
             {/* Compact Header Bar: Title, Legenda & Tombol Unduh Tema 2 */}
@@ -1347,9 +1373,9 @@ const MonthlyTableContent = React.memo(({
                 </div>
 
                 {/* Right: Compact Legenda & Tombol Unduh Logbook Tema 2 */}
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center justify-between md:justify-end gap-2 flex-wrap w-full md:w-auto">
                     {/* Compact Legenda */}
-                    <div className="flex items-center gap-1.5 py-1 px-2.5 bg-slate-50/90 rounded-xl border border-slate-100 text-[8.5px]">
+                    <div className="hidden sm:flex items-center gap-1.5 py-1 px-2.5 bg-slate-50/90 rounded-xl border border-slate-100 text-[8.5px]">
                         <span className="font-bold text-slate-400 uppercase tracking-wider mr-0.5">Legenda:</span>
                         {flatActivityTypes
                             .filter((t: any) => !t.children || t.children.length === 0)
@@ -1367,26 +1393,213 @@ const MonthlyTableContent = React.memo(({
                             ))}
                     </div>
 
-                    {/* Employee Search Field - Tepat di sebelah tombol Unduh Logbook */}
-                    <SearchField value={searchTerm} onSearch={setSearchTerm} />
+                    {/* Employee Search Field & Tombol Unduh sejajar rapi */}
+                    <div className="flex items-center justify-between gap-2 w-full md:w-auto">
+                        <SearchField value={searchTerm} onSearch={setSearchTerm} className="flex-1 min-w-0 sm:w-44 sm:flex-none" />
 
-                    {/* Tombol Unduh Logbook - Warna Tema 2 */}
-                    <button
-                        onClick={() => handleDownloadPNG()}
-                        disabled={isExporting}
-                        style={{
-                            backgroundColor: 'var(--theme-color-1, #0097fe)',
-                            color: 'var(--theme-text-on-primary, #ffffff)'
-                        }}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[9.5px] font-black uppercase tracking-wider shadow-sm hover:brightness-110 active:scale-95 disabled:opacity-50 transition-all shrink-0 cursor-pointer"
-                        title="Unduh seluruh logbook kegiatan dalam format PNG (Tanggal 01 s/d Tanggal Akhir)"
-                    >
-                        {isExporting ? <Loader2 size={12} className="animate-spin text-white" /> : <FileImage size={12} className="text-white" />}
-                        <span className="text-white font-bold">{isExporting ? 'Memproses...' : 'Unduh Logbook'}</span>
-                    </button>
+                        <button
+                            onClick={() => handleDownloadPNG()}
+                            disabled={isExporting}
+                            style={{
+                                backgroundColor: 'var(--theme-color-1, #0097fe)',
+                                color: 'var(--theme-text-on-primary, #ffffff)'
+                            }}
+                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[9.5px] font-black uppercase tracking-wider shadow-sm hover:brightness-110 active:scale-95 disabled:opacity-50 transition-all shrink-0 cursor-pointer h-8"
+                            title="Unduh seluruh logbook kegiatan dalam format PNG (Tanggal 01 s/d Tanggal Akhir)"
+                        >
+                            {isExporting ? <Loader2 size={12} className="animate-spin text-white" /> : <FileImage size={12} className="text-white" />}
+                            <span className="text-white font-bold">{isExporting ? 'Memproses...' : 'Unduh Logbook'}</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
+            {/* Mobile View (< md): Desain B - Kalender Pegawai */}
+            <div className="md:hidden space-y-2.5">
+                {!activeMobileStaff ? (
+                    <div className="p-8 text-center text-xs text-slate-400 font-bold bg-white rounded-2xl border border-slate-100">
+                        Tidak ada data pegawai ditemukan.
+                    </div>
+                ) : (
+                    <>
+                        {/* Dropdown Pilih Pegawai dengan Search (Default: Diri Sendiri, tetap tersimpan saat pindah bulan) */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 p-2.5 shadow-xs">
+                            <label className="block text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-0.5">
+                                Pilih Pegawai
+                            </label>
+                            <SearchableSelect
+                                label="Pilih Pegawai"
+                                options={filteredData.map((p: any) => ({
+                                    id: p.profil_id,
+                                    label: `${p.nama_lengkap}${isSelfStaff(p) ? ' (Saya)' : ''}`,
+                                    jabatan: p.jabatan || ''
+                                }))}
+                                keyField="id"
+                                displayField="label"
+                                secondaryField="jabatan"
+                                value={activeMobileStaff.profil_id}
+                                onChange={(val) => {
+                                    if (val) setMobileStaffId(Number(val));
+                                }}
+                                className="w-full text-xs font-extrabold [&>div]:!bg-slate-50 [&>div]:!border-slate-200 [&>div]:!rounded-xl [&>div]:!min-h-[38px]"
+                            />
+                        </div>
+
+                        {/* Staff Summary Header + 7-Column Calendar Grid */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                                <div
+                                    className="min-w-0 cursor-pointer"
+                                    onClick={() => onSelectPegawaiDetail?.(activeMobileStaff)}
+                                >
+                                    <div className="text-xs font-extrabold text-slate-800 truncate">
+                                        {activeMobileStaff.nama_lengkap}
+                                    </div>
+                                    <div className="text-[10px] font-medium text-slate-400 truncate">
+                                        {activeMobileStaff.jabatan || '-'}
+                                    </div>
+                                </div>
+                                <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">
+                                    Total: {activeMobileStaff.summary?.total || 0}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-7 text-center text-[9px] font-black text-slate-400 uppercase">
+                                <div>Min</div><div>Sen</div><div>Sel</div><div>Rab</div><div>Kam</div><div>Jum</div><div>Sab</div>
+                            </div>
+
+                            <div className="grid grid-cols-7 gap-1">
+                                {[...Array(firstDayOffset)].map((_, i) => (
+                                    <div key={`blank-${i}`} />
+                                ))}
+                                {[...Array(daysInMonth)].map((_, i) => {
+                                    const day = i + 1;
+                                    const date = new Date(year, month - 1, day);
+                                    const isWeekend = [0, 6].includes(date.getDay());
+                                    const holiday = holidays.find((h: any) => {
+                                        const hDate = new Date(h.tanggal);
+                                        return hDate.getDate() === day && hDate.getMonth() + 1 === month && hDate.getFullYear() === year;
+                                    });
+                                    const isHoliday = !!holiday;
+                                    const isToday = day === tDay && month === tMonth && year === tYear;
+                                    const isSel = day === mobileSelectedDay;
+
+                                    const pagiActs: any[] = activeMobileStaff.activities?.[day]?.Pagi || [];
+                                    const siangActs: any[] = activeMobileStaff.activities?.[day]?.Siang || [];
+                                    const pagiType = pagiActs[0] ? flatActivityTypes.find((t: any) => t.kode === pagiActs[0].tipe) : null;
+                                    const siangType = siangActs[0] ? flatActivityTypes.find((t: any) => t.kode === siangActs[0].tipe) : null;
+
+                                    const pagiWarna = String(pagiType?.warna || '').trim();
+                                    const siangWarna = String(siangType?.warna || '').trim();
+                                    const pagiIsHex = pagiWarna.startsWith('#') || pagiWarna.startsWith('rgb');
+                                    const siangIsHex = siangWarna.startsWith('#') || siangWarna.startsWith('rgb');
+
+                                    return (
+                                        <button
+                                            key={`cal-d-${day}`}
+                                            type="button"
+                                            onClick={() => setMobileSelectedDay(day)}
+                                            className={`p-1 rounded-lg border text-center transition-all cursor-pointer ${
+                                                isSel
+                                                    ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/25'
+                                                    : isToday
+                                                    ? 'border-indigo-300 bg-indigo-50/40'
+                                                    : (isWeekend || isHoliday)
+                                                    ? 'border-rose-100 bg-rose-50/70 text-rose-500'
+                                                    : 'border-slate-100 bg-slate-50/60 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            <div className={`text-[10px] font-bold ${isSel ? 'text-indigo-700' : ''}`}>{day}</div>
+                                            <div className="flex flex-col gap-0.5 mt-0.5 px-0.5">
+                                                <span
+                                                    className={`h-1.5 w-full rounded-full ${
+                                                        pagiActs.length > 0
+                                                            ? (!pagiIsHex ? (pagiWarna || 'bg-blue-500') : '')
+                                                            : 'bg-slate-200'
+                                                    }`}
+                                                    style={pagiActs.length > 0 && pagiIsHex ? { backgroundColor: pagiWarna } : undefined}
+                                                />
+                                                <span
+                                                    className={`h-1.5 w-full rounded-full ${
+                                                        siangActs.length > 0
+                                                            ? (!siangIsHex ? (siangWarna || 'bg-emerald-500') : '')
+                                                            : 'bg-slate-200'
+                                                    }`}
+                                                    style={siangActs.length > 0 && siangIsHex ? { backgroundColor: siangWarna } : undefined}
+                                                />
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <div className="flex items-center justify-center gap-3 pt-1 text-[9px] font-semibold text-slate-400">
+                                <span>Garis atas: Pagi</span>
+                                <span>•</span>
+                                <span>Garis bawah: Siang</span>
+                                <span>•</span>
+                                <span>Berwarna = Ada kegiatan</span>
+                            </div>
+                        </div>
+
+                        {/* Selected Day Detail (Pagi & Siang Tap Cards) */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs space-y-2">
+                            <div className="text-[11px] font-extrabold text-slate-700">
+                                {activeMobileStaff.nama_lengkap} • Tanggal {mobileSelectedDay}
+                            </div>
+                            <div className="grid grid-cols-1 gap-2">
+                                {(['Pagi', 'Siang'] as const).map((session) => {
+                                    const acts: any[] = activeMobileStaff.activities?.[mobileSelectedDay]?.[session] || [];
+                                    const mainAct = acts[0];
+                                    const type = mainAct ? flatActivityTypes.find((t: any) => t.kode === mainAct.tipe) : null;
+                                    return (
+                                        <button
+                                            key={`mslot-${session}`}
+                                            type="button"
+                                            data-day={mobileSelectedDay}
+                                            data-session={session}
+                                            data-profil-id={activeMobileStaff.profil_id}
+                                            onClick={handleTableClick as any}
+                                            className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
+                                                acts.length > 0
+                                                    ? 'bg-slate-50/80 border-slate-200 hover:bg-white'
+                                                    : 'border-dashed border-slate-300 bg-white hover:border-indigo-400 hover:bg-indigo-50/30'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+                                                    Sesi {session}
+                                                </span>
+                                                {acts.length > 0 ? (() => {
+                                                    const w = String(type?.warna || '').trim();
+                                                    const isHex = w.startsWith('#') || w.startsWith('rgb');
+                                                    return (
+                                                        <span
+                                                            className={`px-1.5 py-0.5 rounded text-[9px] font-black text-white ${!isHex ? (w || 'bg-blue-500') : ''}`}
+                                                            style={isHex ? { backgroundColor: w } : undefined}
+                                                        >
+                                                            {mainAct.tipe}{acts.length > 1 ? ` (+${acts.length - 1})` : ''}
+                                                        </span>
+                                                    );
+                                                })() : (
+                                                    <span className="text-[10px] font-bold text-indigo-600">+ Tambah / Lihat</span>
+                                                )}
+                                            </div>
+                                            {acts.length > 0 && (
+                                                <div className="text-xs font-bold text-slate-700 mt-1 line-clamp-2">
+                                                    {mainAct.nama_kegiatan || mainAct.keterangan || type?.nama || mainAct.tipe}
+                                                </div>
+                                            )}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            {/* Desktop Matrix Table (>= md) */}
+            <div className="hidden md:block space-y-1.5">
             <div
                 ref={monthlyHeaderRef}
                 className="overflow-hidden sticky z-[450] bg-[#f8fafc] transition-all duration-300 shadow-sm"
@@ -1527,6 +1740,7 @@ const MonthlyTableContent = React.memo(({
                     ))}
                 </table>
             </div>
+            </div>
         </div>
     );
 });
@@ -1549,6 +1763,7 @@ export default function KegiatanPerOrang({
     }, []);
 
     const [isSummaryExpanded, setIsSummaryExpanded] = useState(false);
+    const [mobileStaffId, setMobileStaffId] = useState<number | null>(initialProfilId || null);
     const { user } = useAuth();
     
     const isDeletableUser = (() => {
@@ -1842,7 +2057,7 @@ export default function KegiatanPerOrang({
     // Handle table click with delegation — zero re-renders of rows on click
     const handleTableClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         // Toggle/close menu if clicking already active or background
-        const td = (e.target as HTMLElement).closest('td[data-day][data-session][data-profil-id]') as HTMLElement | null;
+        const td = (e.target as HTMLElement).closest('[data-day][data-session][data-profil-id]') as HTMLElement | null;
         if (!td) {
             setActiveCell(null);
             if (activeCellOverlayRef.current) activeCellOverlayRef.current.style.display = 'none';
@@ -2338,38 +2553,66 @@ export default function KegiatanPerOrang({
         });
     }, []);
 
-    const fetchData = async () => {
+    const monthlyCacheRef = useRef<Record<string, { data: any[]; holidays: any[] }>>({});
+
+    const getCacheKey = useCallback(() => {
+        return `${view}_${selectedInstansi}_${bidangId}_${year}_${view === 'monthly' ? month : 'all'}`;
+    }, [view, selectedInstansi, bidangId, year, month]);
+
+    const fetchData = async (options?: { silent?: boolean }) => {
         if (!selectedInstansi) {
             setIsLoading(false);
             return;
         }
-        setIsLoading(true);
+        const cacheKey = getCacheKey();
+        if (!options?.silent) {
+            setIsLoading(true);
+        }
         try {
-            const res = view === 'monthly'
-                ? await api.kegiatanPegawai.getMonthly({ instansi_id: selectedInstansi, bidang_id: bidangId, month, year })
-                : await api.kegiatanPegawai.getYearly({ instansi_id: selectedInstansi, bidang_id: bidangId, year });
+            const mainReq = view === 'monthly'
+                ? api.kegiatanPegawai.getMonthly({ instansi_id: selectedInstansi, bidang_id: bidangId, month, year })
+                : api.kegiatanPegawai.getYearly({ instansi_id: selectedInstansi, bidang_id: bidangId, year });
 
-            if (res.success) setData(res.data);
-            else setData([]);
+            const holidayReq = view === 'monthly'
+                ? api.holidays.getMonthly(year, month)
+                : Promise.resolve(null);
 
-            const typesRes = await api.tipeKegiatan.getAll();
-            if (typesRes.success) setActivityTypes(typesRes.raw || typesRes.data);
+            const typesReq = activityTypes.length === 0
+                ? api.tipeKegiatan.getAll()
+                : Promise.resolve(null);
 
-            // Fetch holidays for the current month
-            if (view === 'monthly') {
-                const holRes = await api.holidays.getMonthly(year, month);
-                if (holRes.success) setHolidays(holRes.data);
-            }
+            const [res, holRes, typesRes] = await Promise.all([mainReq, holidayReq, typesReq]);
+
+            const nextData = res?.success ? res.data : [];
+            const nextHolidays = holRes?.success ? holRes.data : holidays;
+
+            setData(nextData);
+            if (holRes?.success) setHolidays(holRes.data);
+            if (typesRes?.success) setActivityTypes(typesRes.raw || typesRes.data);
+
+            monthlyCacheRef.current[cacheKey] = {
+                data: nextData,
+                holidays: nextHolidays
+            };
         } catch (error) {
             console.error('Failed to fetch data:', error);
-            setData([]);
+            if (!options?.silent) setData([]);
         } finally {
-            setIsLoading(false);
+            if (!options?.silent) setIsLoading(false);
         }
     };
 
     useEffect(() => {
-        fetchData();
+        const cacheKey = getCacheKey();
+        const cached = monthlyCacheRef.current[cacheKey];
+        if (cached) {
+            setData(cached.data);
+            setHolidays(cached.holidays);
+            setIsLoading(false);
+            fetchData({ silent: true });
+        } else {
+            fetchData();
+        }
     }, [view, month, year, bidangId, selectedInstansi]);
 
     useEffect(() => {
@@ -2740,6 +2983,10 @@ export default function KegiatanPerOrang({
                 activeCellOverlayRef={activeCellOverlayRef}
                 headerHeight={headerHeight}
                 dayNamesShort={dayNamesShort}
+                currentUserProfilId={user?.profil_pegawai_id}
+                currentUserName={user?.nama_lengkap}
+                mobileStaffId={mobileStaffId}
+                setMobileStaffId={setMobileStaffId}
                 isSummaryExpanded={isSummaryExpanded}
                 setIsSummaryExpanded={setIsSummaryExpanded}
                 activeCell={activeCell}
@@ -2855,7 +3102,7 @@ export default function KegiatanPerOrang({
     return (
         <div className="max-w-full relative bg-[#f8fafc] pb-4 animate-in fade-in duration-500">
             {portalTarget && createPortal(
-                <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 lg:gap-2 w-full sm:w-auto">
                     {/* Instansi Select (Super Admin Only) */}
                     {isSuperAdmin && (
                         <SearchableSelect
@@ -2865,12 +3112,12 @@ export default function KegiatanPerOrang({
                             displayField="instansi"
                             value={selectedInstansi}
                             onChange={(val) => setSelectedInstansi(val)}
-                            className="w-48 text-[9px] font-bold [&>div]:!bg-white/80 [&>div]:!border-slate-200/50 [&>div]:!shadow-sm [&>div]:!rounded-xl [&>div]:!h-8 [&>div]:!py-1.5 [&>div]:!min-h-[32px]"
+                            className="w-full sm:w-48 text-[9px] font-bold [&>div]:!bg-white/80 [&>div]:!border-slate-200/50 [&>div]:!shadow-sm [&>div]:!rounded-xl [&>div]:!h-8 [&>div]:!py-1.5 [&>div]:!min-h-[32px]"
                         />
                     )}
 
-                    {/* View Toggle (Bulanan / Tahunan) */}
-                    <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/50 h-8">
+                    {/* View Toggle (Bulanan / Tahunan) - Sejajar penuh dengan kartu bulan di mobile */}
+                    <div className="grid grid-cols-2 sm:flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/50 h-8 w-full sm:w-auto">
                         <button
                             onClick={() => setView('monthly')}
                             style={{ color: view === 'monthly' ? 'var(--theme-color-1, #0097fe)' : undefined }}
@@ -2888,7 +3135,7 @@ export default function KegiatanPerOrang({
                     </div>
 
                     {/* Compact Filter Group */}
-                    <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/50 h-8">
+                    <div className="flex items-center justify-between sm:justify-start gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/50 h-8 w-full sm:w-auto">
                         {/* Year Picker */}
                         <div className="flex items-center gap-1 px-2 border-r border-slate-200/50">
                             <Calendar size={11} className="text-slate-400" />

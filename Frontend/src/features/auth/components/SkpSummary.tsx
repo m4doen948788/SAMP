@@ -3402,6 +3402,149 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     // Split view for page-level sticky scrolling sync
     return (
       <div className="flex flex-col w-full animate-in fade-in duration-300">
+        {/* Mobile Card View (< md): 1 Kartu = 1 Butir SKP + Grid 4x3 Bulan */}
+        <div className="md:hidden space-y-3">
+          {allItems.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200/80">
+              Belum ada butir SKP untuk bidang ini. Silakan klik "Tambah Butir SKP" di atas untuk menambahkan secara manual.
+            </div>
+          ) : (
+            allItems.map((item, idx) => {
+              const activeMonths = months.filter((_, mIdx) => getSkpMonthConfigForButir(item.name, mIdx + 1).is_active);
+              const doneMonthsCount = activeMonths.filter((_, mIdx) => {
+                const realIdx = months.findIndex(m => m === activeMonths[mIdx]) + 1;
+                const r = monthlyRatios[`${item.name}_${realIdx}`];
+                return r && r.total > 0 && r.submitted >= r.total;
+              }).length;
+              const pctAll = activeMonths.length > 0 ? Math.round((doneMonthsCount / activeMonths.length) * 100) : 0;
+
+              return (
+                <div key={`mob-butir-${idx}`} className="bg-white rounded-2xl border border-slate-200/80 p-3.5 shadow-xs space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      {(item.code || isUserAssignedToSubKeg(item.name) || item.isManual) && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {item.code && (
+                            <span
+                              className="font-mono text-[9px] font-bold rounded-md px-1.5 py-0.5"
+                              style={{
+                                backgroundColor: 'color-mix(in srgb, var(--theme-color-1, #0097fe) 10%, #ffffff)',
+                                color: 'var(--theme-color-1, #0097fe)'
+                              }}
+                            >
+                              {item.code}
+                            </span>
+                          )}
+                          {item.isManual && (
+                            <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 text-[9px] font-extrabold rounded-md border border-amber-200/60 uppercase">
+                              Manual
+                            </span>
+                          )}
+                          {isUserAssignedToSubKeg(item.name) && (
+                            <span className="px-1.5 py-0.5 bg-blue-600 text-white text-[9px] font-extrabold rounded-md">
+                              Penugasan Anda
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="text-xs font-extrabold text-slate-800 leading-snug break-words">
+                        {item.name}
+                      </div>
+                    </div>
+
+                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                      activeMonths.length > 0 && doneMonthsCount === activeMonths.length
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    }`}>
+                      {doneMonthsCount}/{activeMonths.length || 12}
+                    </span>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        activeMonths.length > 0 && doneMonthsCount === activeMonths.length ? 'bg-emerald-500' : 'bg-blue-500'
+                      }`}
+                      style={{ width: `${pctAll}%` }}
+                    />
+                  </div>
+
+                  {/* Grid 4x3 Bulan */}
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {months.map((month, mIdx) => {
+                      const monthIndex = mIdx + 1;
+                      const monthConfig = getSkpMonthConfigForButir(item.name, monthIndex);
+                      const ratioUpload = monthlyRatios[`${item.name}_${monthIndex}`] || { submitted: 0, total: 0 };
+
+                      if (!monthConfig.is_active) {
+                        return (
+                          <div
+                            key={`mob-m-${month}`}
+                            className="p-1.5 rounded-xl border border-slate-100 bg-slate-50/70 text-center text-slate-300 select-none"
+                            title="Bulan Non-Aktif"
+                          >
+                            <div className="text-[10px] font-bold">{month.substring(0, 3)}</div>
+                            <div className="text-[9px] font-mono mt-0.5">-</div>
+                          </div>
+                        );
+                      }
+
+                      const isDone = ratioUpload.total > 0 && ratioUpload.submitted >= ratioUpload.total;
+                      const isPartial = ratioUpload.submitted > 0 && ratioUpload.submitted < ratioUpload.total;
+
+                      return (
+                        <button
+                          key={`mob-m-${month}`}
+                          type="button"
+                          onClick={() => {
+                            setHoveredPerencanaan(null);
+                            openDetail(monthlySelectedYear, 'upload', monthIndex, item.name);
+                          }}
+                          className={`p-1.5 rounded-xl border text-center transition-all cursor-pointer ${
+                            isDone
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                              : isPartial
+                              ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                              : 'bg-slate-50 border-dashed border-slate-300 text-slate-500 hover:border-blue-400 hover:text-blue-600'
+                          }`}
+                        >
+                          <div className="text-[10px] font-extrabold">{month.substring(0, 3)}</div>
+                          <div className="text-[9px] font-bold mt-0.5">
+                            {ratioUpload.total > 0 ? `${ratioUpload.submitted}/${ratioUpload.total}` : '+'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {!isPublic && (
+                    <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => openAssignmentModal(item.name)}
+                        className="px-2 py-1 rounded-lg bg-slate-50 text-slate-600 hover:text-blue-600 text-[10px] font-bold flex items-center gap-1 border border-slate-200/70"
+                      >
+                        <Settings2 size={11} /> Tim
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSkpConfigModalState({ isOpen: true, butirSkpName: item.name })}
+                        className="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 text-[10px] font-bold flex items-center gap-1 border border-amber-200/70"
+                      >
+                        <Calendar size={11} /> Bulan Aktif
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table (>= md) */}
+        <div className="hidden md:block">
         {/* Header Table: sticky top-[64px] */}
         <div
           ref={monthlyHeaderRef}
@@ -3672,6 +3815,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
               )}
             </tbody>
           </table>
+        </div>
         </div>
       </div>
     );

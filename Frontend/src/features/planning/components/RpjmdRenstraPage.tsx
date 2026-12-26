@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Building2, Calendar, ShieldCheck, Lock, Unlock, Plus, Edit2, Trash2, 
@@ -311,6 +311,16 @@ const RpjmdRenstraPage: React.FC = () => {
 
   // QAF Popover state
   const [qafAnchor, setQafAnchor] = useState<{ top: number; left: number; item: RenstraSubKegiatan } | null>(null);
+  const qafLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const qafTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearRpjmdLongPress = () => {
+    if (qafLongPressTimerRef.current) {
+      clearTimeout(qafLongPressTimerRef.current);
+      qafLongPressTimerRef.current = null;
+    }
+    qafTouchOriginRef.current = null;
+  };
 
   // Notification Banner
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -1274,7 +1284,36 @@ const RpjmdRenstraPage: React.FC = () => {
                     filteredRenstra.map((item) => (
                       <tr 
                         key={item.id} 
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30 transition-colors group"
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30 transition-colors group select-none sm:select-text"
+                        onTouchStart={(e) => {
+                          clearRpjmdLongPress();
+                          const t = e.touches?.[0];
+                          if (!t) return;
+                          const x = t.clientX;
+                          const y = t.clientY;
+                          qafTouchOriginRef.current = { x, y };
+                          qafLongPressTimerRef.current = setTimeout(() => {
+                            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                              navigator.vibrate(15);
+                            }
+                            setQafAnchor({
+                              top: Math.max(10, Math.min(window.innerHeight - 160, y + 8)),
+                              left: Math.max(10, Math.min(window.innerWidth - 190, x - 90)),
+                              item
+                            });
+                            clearRpjmdLongPress();
+                          }, 450);
+                        }}
+                        onTouchMove={(e) => {
+                          if (!qafTouchOriginRef.current) return;
+                          const t = e.touches?.[0];
+                          if (!t) return;
+                          if (Math.abs(t.clientX - qafTouchOriginRef.current.x) > 10 || Math.abs(t.clientY - qafTouchOriginRef.current.y) > 10) {
+                            clearRpjmdLongPress();
+                          }
+                        }}
+                        onTouchEnd={clearRpjmdLongPress}
+                        onTouchCancel={clearRpjmdLongPress}
                       >
                         {/* Kode & Sub-Kegiatan */}
                         <td className="p-3 align-top max-w-xs">
@@ -1346,7 +1385,7 @@ const RpjmdRenstraPage: React.FC = () => {
                                 item: item
                               });
                             }}
-                            className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"
+                            className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"
                             title="Quick Action Feature"
                           >
                             <MoreVertical className="w-4 h-4" />

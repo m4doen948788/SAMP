@@ -1731,7 +1731,102 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
                 </div>
             ) : (
                 <div className="bg-white rounded-3xl border border-slate-100 shadow-xl shadow-slate-200/40 relative overflow-hidden">
-                    <div className="overflow-x-auto">
+                    {/* Mobile Card View (< md) */}
+                    <div className="md:hidden space-y-2.5 p-3">
+                        {displayedSurat.map((surat) => (
+                            <div
+                                key={`mob-surat-${surat.id}`}
+                                className={`rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs space-y-2.5 ${
+                                    surat.is_deleted ? 'opacity-60 grayscale-[0.5]' : ''
+                                }`}
+                            >
+                                <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                            surat.tipe_surat === 'masuk' ? 'bg-blue-50 text-blue-500' : surat.tipe_surat === 'keluar' ? 'bg-emerald-50 text-emerald-500' : 'bg-amber-50 text-amber-500'
+                                        }`}>
+                                            <FileIcon size={18} />
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                                                {surat.nomor_surat || '--'}
+                                            </p>
+                                            <p className="text-xs font-black text-slate-800 leading-snug capitalize break-words mt-0.5">
+                                                {surat.perihal.toLowerCase()}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="shrink-0">
+                                        <SuratStatusBadge item={surat} />
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 font-semibold">
+                                    <span className="inline-flex items-center gap-1">
+                                        <Building2 size={11} className="text-slate-400" />
+                                        {surat.tipe_surat === 'internal' ? (surat.nama_pengusul || 'Internal') : (surat.tipe_surat === 'masuk' ? surat.asal_surat : (surat.tujuan_surat || surat.asal_surat || 'Internal'))}
+                                    </span>
+                                    <span>•</span>
+                                    <span>
+                                        📅 {new Date(surat.tanggal_surat).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                    </span>
+                                    {(surat.singkatan_bidang || surat.nama_bidang) && (
+                                        <span className="text-[9px] font-black bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded uppercase">
+                                            {surat.singkatan_bidang || surat.nama_bidang}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                    <button
+                                        onClick={() => handlePreview(surat)}
+                                        className="px-2.5 py-1.5 rounded-xl bg-slate-50 text-slate-700 border border-slate-200/70 text-[11px] font-bold flex items-center gap-1.5 truncate max-w-[55%]"
+                                    >
+                                        <FileText size={13} className="text-ppm-slate-light shrink-0" />
+                                        <span className="truncate">{surat.nama_file || 'Pratinjau'}</span>
+                                    </button>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        {viewTrash === 'trash' ? (
+                                            <>
+                                                <button onClick={() => handleRestoreSurat(surat.id)} className="p-2 bg-emerald-50 text-emerald-600 rounded-xl" title="Pulihkan">
+                                                    <Undo size={15} />
+                                                </button>
+                                                {canDelete && (
+                                                    <button onClick={() => handlePermanentDeleteSurat(surat.id)} className="p-2 bg-rose-50 text-rose-600 rounded-xl" title="Hapus Permanen">
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <>
+                                                {(!surat.file_path && surat.tipe_surat === 'keluar' && surat.approval_status !== 'APPROVED') ? null : (
+                                                    <button
+                                                        onClick={() => handleDownloadSurat(surat)}
+                                                        disabled={downloadingSuratId === surat.id}
+                                                        className="p-2 bg-ppm-slate-light/10 text-ppm-slate-light rounded-xl disabled:opacity-50"
+                                                        title="Unduh"
+                                                    >
+                                                        {downloadingSuratId === surat.id ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={(e) => handleActionMenuClick(e, surat)}
+                                                    className={`p-2 rounded-xl ${activeMenuId === surat.id ? 'bg-ppm-slate-light text-white' : 'bg-ppm-slate-light/10 text-ppm-slate-light'}`}
+                                                    title="Opsi"
+                                                >
+                                                    <MoreHorizontal size={16} />
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
                         <table className="w-full border-collapse">
                             <thead>
                                 <tr className="bg-slate-50/50 border-b border-slate-100 text-left">

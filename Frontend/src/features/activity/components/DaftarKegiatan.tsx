@@ -1123,9 +1123,101 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                 </div>
             </div>
 
-            {/* Table */}
+            {/* Mobile Card View (< md) & Desktop Table (>= md) */}
             <div className="card-modern bg-white border border-slate-100 shadow-xl shadow-slate-200/40 overflow-hidden">
-                <div className="overflow-x-auto">
+                <div className="md:hidden space-y-2.5 p-3">
+                    {loading ? (
+                        <div className="py-10 text-center text-xs font-bold text-slate-400">Memuat kegiatan...</div>
+                    ) : paginatedActivities.length === 0 ? (
+                        <div className="py-10 text-center text-xs font-bold text-slate-400 italic">Tidak ada kegiatan ditemukan.</div>
+                    ) : (
+                        paginatedActivities.map((act) => (
+                            <div
+                                key={`mob-act-${act.id}`}
+                                className={`rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs space-y-2 ${
+                                    highlightKegiatanId === act.id ? 'bg-blue-50/80 ring-2 ring-ppm-blue' : ''
+                                }`}
+                            >
+                                <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-black">
+                                                📅 {new Date(act.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                            </span>
+                                            {act.sesi && (
+                                                <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 rounded-md text-[9px] font-black uppercase border border-amber-100">
+                                                    {act.sesi}
+                                                </span>
+                                            )}
+                                            {act.jenis_kegiatan_nama && (
+                                                <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded-md text-[9px] font-bold">
+                                                    {act.jenis_kegiatan_nama}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <h4 className="text-xs font-black text-slate-800 leading-snug break-words">
+                                            {act.nama_kegiatan}
+                                        </h4>
+                                    </div>
+                                </div>
+
+                                {(act.instansi_penyelenggara || act.petugas_ids) && (
+                                    <div className="text-[11px] text-slate-500 space-y-0.5">
+                                        {act.instansi_penyelenggara && <div className="truncate font-medium">🏢 {act.instansi_penyelenggara}</div>}
+                                        {act.petugas_ids && (
+                                            <div className="truncate">
+                                                👥 {act.petugas_ids.split(',').map(pid => pegawaiList.find(x => x.id === Number(pid))?.nama_lengkap).filter(Boolean).join(', ')}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+                                    {viewMode === 'active' ? (
+                                        <>
+                                            {act.can_edit && (
+                                                <button onClick={() => openEditModal(act)} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-[11px] font-bold flex items-center gap-1">
+                                                    <Edit2 size={13} /> Edit
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={() => {
+                                                    const url = new URL(window.location.href);
+                                                    url.searchParams.set('page', 'notulen-maker');
+                                                    url.searchParams.set('kegiatan_id', String(act.id));
+                                                    window.location.href = url.toString();
+                                                }}
+                                                className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 rounded-xl text-[11px] font-bold flex items-center gap-1"
+                                            >
+                                                <BookOpen size={13} /> Notulen
+                                            </button>
+                                            {act.can_delete && (
+                                                <button onClick={() => handleDelete(act.id)} className="p-1.5 bg-rose-50 text-rose-600 rounded-xl" title="Hapus">
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <>
+                                            {act.can_edit && (
+                                                <button onClick={() => handleRestore(act.id)} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-[11px] font-bold flex items-center gap-1">
+                                                    <Undo2 size={13} /> Pulihkan
+                                                </button>
+                                            )}
+                                            {act.can_delete && (
+                                                <button onClick={() => handlePermanentDelete(act.id)} className="p-1.5 bg-rose-50 text-rose-600 rounded-xl" title="Hapus Permanen">
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            )}
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                         <thead>
                             <tr className="bg-slate-50/50 border-b border-slate-100">

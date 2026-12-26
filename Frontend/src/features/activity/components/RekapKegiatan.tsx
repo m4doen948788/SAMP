@@ -712,8 +712,8 @@ export default function RekapKegiatan({
             <div className="bg-white rounded-3xl p-3.5 lg:p-4 border border-slate-100 shadow-xl shadow-slate-200/40 space-y-3">
                 <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                     {/* Month & Year Navigation */}
-                    <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-2xl border border-slate-200/60 shadow-inner">
+                    <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+                        <div className="flex items-center justify-between sm:justify-start gap-1 bg-slate-50 p-1 rounded-2xl border border-slate-200/60 shadow-inner flex-1 sm:flex-none">
                             <button
                                 onClick={handlePrevMonth}
                                 className="w-7 h-7 rounded-xl bg-white hover:bg-slate-100 flex items-center justify-center text-slate-600 transition-all shadow-sm active:scale-90"
@@ -756,19 +756,12 @@ export default function RekapKegiatan({
                                 <ChevronRight size={15} />
                             </button>
                         </div>
-
-                        <button
-                            onClick={handleGoToday}
-                            className="px-3 py-1.5 bg-ppm-blue/10 hover:bg-ppm-blue text-ppm-blue hover:text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all duration-300 shadow-sm active:scale-95"
-                        >
-                            Hari Ini
-                        </button>
                     </div>
 
                     {/* Filter & View Switcher */}
-                    <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
                         {/* Search Input */}
-                        <div className="relative min-w-[190px] flex-1 sm:flex-none">
+                        <div className="relative w-full sm:w-48">
                             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                             <input
                                 type="text"
@@ -787,53 +780,56 @@ export default function RekapKegiatan({
                             )}
                         </div>
 
-                        {/* Filter Bidang (DEFAULT VIEW: BIDANG USER) */}
-                        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-2xl px-2.5 py-1.5">
-                            <Building2 size={13} className="text-ppm-blue shrink-0" />
-                            <select
-                                value={selectedBidang}
-                                onChange={(e) => setSelectedBidang(e.target.value)}
-                                className="bg-transparent text-xs font-black text-slate-700 outline-none cursor-pointer max-w-[140px] truncate"
-                            >
-                                {user?.bidang_id && (
-                                    <option value={String(user.bidang_id)}>
-                                        Bidang Saya ({user.bidang_singkatan || 'Saya'})
-                                    </option>
-                                )}
-                                <option value="all">Semua Bidang</option>
-                                {bidangList
-                                    .filter(b => user?.bidang_id ? String(b.id) !== String(user.bidang_id) : true)
-                                    .map(b => (
-                                        <option key={b.id} value={b.id}>
-                                            {b.singkatan || b.nama_bidang}
+                        {/* Filter Bidang & Jenis: 2 kolom sejajar di mobile */}
+                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+                            {/* Filter Bidang (DEFAULT VIEW: BIDANG USER) */}
+                            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-2xl px-2.5 py-1.5 min-w-0">
+                                <Building2 size={13} className="text-ppm-blue shrink-0" />
+                                <select
+                                    value={selectedBidang}
+                                    onChange={(e) => setSelectedBidang(e.target.value)}
+                                    className="bg-transparent text-xs font-black text-slate-700 outline-none cursor-pointer w-full sm:max-w-[140px] truncate"
+                                >
+                                    {user?.bidang_id && (
+                                        <option value={String(user.bidang_id)}>
+                                            Bidang Saya ({user.bidang_singkatan || 'Saya'})
                                         </option>
-                                    ))
-                                }
-                            </select>
-                        </div>
+                                    )}
+                                    <option value="all">Semua Bidang</option>
+                                    {bidangList
+                                        .filter(b => user?.bidang_id ? String(b.id) !== String(user.bidang_id) : true)
+                                        .map(b => (
+                                            <option key={b.id} value={b.id}>
+                                                {b.singkatan || b.nama_bidang}
+                                            </option>
+                                        ))
+                                    }
+                                </select>
+                            </div>
 
-                        {/* Filter Jenis Kegiatan */}
-                        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-2xl px-2.5 py-1.5">
-                            <Tag size={13} className="text-slate-400 shrink-0" />
-                            <select
-                                value={selectedJenis}
-                                onChange={(e) => setSelectedJenis(e.target.value)}
-                                className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer max-w-[120px] truncate"
-                            >
-                                <option value="all">Semua Jenis</option>
-                                {jenisList.map(j => (
-                                    <option key={j.id} value={j.id}>
-                                        {j.nama}
-                                    </option>
-                                ))}
-                            </select>
+                            {/* Filter Jenis Kegiatan */}
+                            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-2xl px-2.5 py-1.5 min-w-0">
+                                <Tag size={13} className="text-slate-400 shrink-0" />
+                                <select
+                                    value={selectedJenis}
+                                    onChange={(e) => setSelectedJenis(e.target.value)}
+                                    className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer w-full sm:max-w-[120px] truncate"
+                                >
+                                    <option value="all">Semua Jenis</option>
+                                    {jenisList.map(j => (
+                                        <option key={j.id} value={j.id}>
+                                            {j.nama}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
 
                         {/* View Mode Toggle */}
-                        <div className="flex items-center p-0.5 bg-slate-100 rounded-2xl border border-slate-200/60">
+                        <div className="grid grid-cols-2 sm:flex items-center p-0.5 bg-slate-100 rounded-2xl border border-slate-200/60 w-full sm:w-auto">
                             <button
                                 onClick={() => setViewMode('calendar')}
-                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all duration-300 ${
+                                className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all duration-300 ${
                                     viewMode === 'calendar'
                                         ? 'bg-white text-ppm-blue shadow-sm'
                                         : 'text-slate-500 hover:text-slate-700'
@@ -844,7 +840,7 @@ export default function RekapKegiatan({
                             </button>
                             <button
                                 onClick={() => setViewMode('agenda')}
-                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all duration-300 ${
+                                className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl font-black text-[9px] uppercase tracking-wider transition-all duration-300 ${
                                     viewMode === 'agenda'
                                         ? 'bg-white text-ppm-blue shadow-sm'
                                         : 'text-slate-500 hover:text-slate-700'
@@ -858,32 +854,38 @@ export default function RekapKegiatan({
                 </div>
 
                 {/* COMPACT INLINE REKAP BAR (MENGGANTIKAN KARTU COUNTER BESAR) */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest mr-0.5">
-                            Rekap {MONTH_NAMES[month - 1]} {year}:
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pt-2.5 border-t border-slate-100 text-xs">
+                    <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+                        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">
+                            Rekap {MONTH_NAMES[month - 1]} {year}
                         </span>
-                        
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50/80 border border-blue-100/90 rounded-xl">
-                            <FolderKanban size={12} className="text-ppm-blue" />
-                            <span className="text-[10px] font-bold text-slate-500">Kegiatan:</span>
+                        <div className="sm:hidden text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-ppm-blue animate-pulse"></span>
+                            <span>Fokus: <b className="text-slate-700">{currentBidangName}</b></span>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+                        <div className="inline-flex items-center justify-center sm:justify-start gap-1 px-2 py-1 bg-blue-50/80 border border-blue-100/90 rounded-xl">
+                            <FolderKanban size={12} className="text-ppm-blue shrink-0" />
+                            <span className="text-[10px] font-bold text-slate-500 truncate">Kegiatan:</span>
                             <span className="font-black text-ppm-blue text-xs tabular-nums">{stats.totalKegiatan}</span>
                         </div>
 
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50/80 border border-emerald-100/90 rounded-xl">
-                            <Users size={12} className="text-emerald-600" />
-                            <span className="text-[10px] font-bold text-slate-500">Personil:</span>
+                        <div className="inline-flex items-center justify-center sm:justify-start gap-1 px-2 py-1 bg-emerald-50/80 border border-emerald-100/90 rounded-xl">
+                            <Users size={12} className="text-emerald-600 shrink-0" />
+                            <span className="text-[10px] font-bold text-slate-500 truncate">Personil:</span>
                             <span className="font-black text-emerald-700 text-xs tabular-nums">{stats.totalPegawai}</span>
                         </div>
 
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50/80 border border-amber-100/90 rounded-xl">
-                            <CalendarRange size={12} className="text-amber-600" />
-                            <span className="text-[10px] font-bold text-slate-500">Hari Berisi Agenda:</span>
+                        <div className="inline-flex items-center justify-center sm:justify-start gap-1 px-2 py-1 bg-amber-50/80 border border-amber-100/90 rounded-xl">
+                            <CalendarRange size={12} className="text-amber-600 shrink-0" />
+                            <span className="text-[10px] font-bold text-slate-500 truncate">Agenda:</span>
                             <span className="font-black text-amber-700 text-xs tabular-nums">{stats.hariAktif}</span>
                         </div>
                     </div>
 
-                    <div className="text-[10px] font-bold text-slate-400 flex items-center gap-1.5">
+                    <div className="hidden sm:flex text-[10px] font-bold text-slate-400 items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-ppm-blue animate-pulse"></span>
                         <span>Fokus Tampilan: <b className="text-slate-700">{currentBidangName}</b></span>
                     </div>

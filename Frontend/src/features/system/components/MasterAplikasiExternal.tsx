@@ -734,8 +734,77 @@ const MasterAplikasiExternal = () => {
 
         const creatorBidangName = item.creator_singkatan_bidang || item.creator_nama_bidang || 'Bidang';
 
+        const openItemQafAtRect = (rect: { top: number; bottom: number; left: number; right: number }) => {
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const spaceAbove = rect.top;
+          const spaceRight = window.innerWidth - rect.left;
+
+          const mainBalloonHeight = 36;
+          const submenuHeight = 120;
+          const balloonWidth = 176;
+          const submenuWidth = 176;
+
+          const isFlippedVertical = spaceBelow < (submenuHeight + 20) && spaceAbove > submenuHeight;
+          const isFlippedHorizontal = spaceRight < (balloonWidth + 20);
+          const flipSubmenuLeft = spaceRight < (balloonWidth + submenuWidth + 20);
+
+          let top = isFlippedVertical
+            ? rect.top - mainBalloonHeight - 4
+            : rect.bottom + 4;
+
+          let left = isFlippedHorizontal
+            ? rect.right - balloonWidth
+            : rect.left;
+
+          top = Math.max(10, Math.min(window.innerHeight - mainBalloonHeight - 10, top));
+          left = Math.max(10, Math.min(window.innerWidth - balloonWidth - 10, left));
+
+          setBalloonPos({
+            top,
+            left,
+            isFlippedVertical,
+            isFlippedHorizontal,
+            flipSubmenuLeft
+          });
+          setActiveBalloonId(item.id);
+          setActiveItem(item);
+        };
+
+        let lpTimer: ReturnType<typeof setTimeout> | null = null;
+        let lpOrigin: { x: number; y: number } | null = null;
+        const clearLp = () => {
+          if (lpTimer) {
+            clearTimeout(lpTimer);
+            lpTimer = null;
+          }
+          lpOrigin = null;
+        };
+
         return (
-          <div className="flex flex-col gap-1 max-w-[200px] group/itemname relative py-0.5">
+          <div
+            className="flex flex-col gap-1 max-w-[200px] group/itemname relative py-0.5 select-none sm:select-text"
+            onTouchStart={(e) => {
+              clearLp();
+              const t = e.touches?.[0];
+              if (!t) return;
+              lpOrigin = { x: t.clientX, y: t.clientY };
+              lpTimer = setTimeout(() => {
+                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                  navigator.vibrate(15);
+                }
+                openItemQafAtRect({ top: t.clientY, bottom: t.clientY + 16, left: t.clientX, right: t.clientX + 16 });
+                clearLp();
+              }, 450);
+            }}
+            onTouchMove={(e) => {
+              if (!lpOrigin) return;
+              const t = e.touches?.[0];
+              if (!t) return;
+              if (Math.abs(t.clientX - lpOrigin.x) > 10 || Math.abs(t.clientY - lpOrigin.y) > 10) clearLp();
+            }}
+            onTouchEnd={clearLp}
+            onTouchCancel={clearLp}
+          >
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="font-bold text-slate-800 tracking-tight text-xs truncate" title={item.nama_aplikasi}>
                 {item.nama_aplikasi}
@@ -761,8 +830,8 @@ const MasterAplikasiExternal = () => {
                 </span>
               )}
 
-              {/* 3-dots button visible on hover */}
-              <div className="opacity-0 group-hover/itemname:opacity-100 transition-opacity relative shrink-0 ml-1">
+              {/* 3-dots button: always visible on mobile/PWA, hover on desktop */}
+              <div className="opacity-100 sm:opacity-0 sm:group-hover/itemname:opacity-100 transition-opacity relative shrink-0 ml-1">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -772,40 +841,7 @@ const MasterAplikasiExternal = () => {
                       setBalloonPos(null);
                       setActiveItem(null);
                     } else {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const spaceBelow = window.innerHeight - rect.bottom;
-                      const spaceAbove = rect.top;
-                      const spaceRight = window.innerWidth - rect.left;
-
-                      const mainBalloonHeight = 36;
-                      const submenuHeight = 120;
-                      const balloonWidth = 176;
-                      const submenuWidth = 176;
-
-                      const isFlippedVertical = spaceBelow < (submenuHeight + 20) && spaceAbove > submenuHeight;
-                      const isFlippedHorizontal = spaceRight < (balloonWidth + 20);
-                      const flipSubmenuLeft = spaceRight < (balloonWidth + submenuWidth + 20);
-
-                      let top = isFlippedVertical
-                        ? rect.top - mainBalloonHeight - 4
-                        : rect.bottom + 4;
-
-                      let left = isFlippedHorizontal
-                        ? rect.right - balloonWidth
-                        : rect.left;
-
-                      top = Math.max(10, Math.min(window.innerHeight - mainBalloonHeight - 10, top));
-                      left = Math.max(10, Math.min(window.innerWidth - balloonWidth - 10, left));
-
-                      setBalloonPos({
-                        top,
-                        left,
-                        isFlippedVertical,
-                        isFlippedHorizontal,
-                        flipSubmenuLeft
-                      });
-                      setActiveBalloonId(item.id);
-                      setActiveItem(item);
+                      openItemQafAtRect(e.currentTarget.getBoundingClientRect());
                     }
                   }}
                   className="p-1 hover:bg-slate-100 rounded text-slate-400 hover:text-indigo-600 transition-colors"

@@ -158,6 +158,62 @@ export default function ManajemenDokumen() {
 
     const [activeBalloonDocId, setActiveBalloonDocId] = useState<number | null>(null);
     const [balloonPos, setBalloonPos] = useState<{ top: number; left: number; isFlippedVertical: boolean; flipSubmenuLeft: boolean } | null>(null);
+    const docLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const docTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+    const openDocQafAtRect = (doc: DokumenItem, rect: { top: number; bottom: number; left: number; right: number }) => {
+        const popoverWidth = 176;
+        const popoverHeight = 145;
+        const submenuWidth = 176;
+
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const spaceRight = window.innerWidth - rect.right;
+
+        const isFlippedVertical = spaceBelow < popoverHeight && rect.top > popoverHeight;
+        const flipSubmenuLeft = spaceRight < (popoverWidth + submenuWidth + 20);
+
+        const rawTop = isFlippedVertical ? rect.top - popoverHeight - 4 : rect.bottom + 4;
+        const rawLeft = spaceRight < popoverWidth ? rect.right - popoverWidth : rect.left;
+
+        const top = Math.max(10, Math.min(window.innerHeight - popoverHeight - 10, rawTop));
+        const left = Math.max(10, Math.min(window.innerWidth - popoverWidth - 10, rawLeft));
+
+        setBalloonPos({ top, left, isFlippedVertical, flipSubmenuLeft });
+        setActiveBalloonDocId(doc.id);
+    };
+
+    const clearDocLongPress = () => {
+        if (docLongPressTimerRef.current) {
+            clearTimeout(docLongPressTimerRef.current);
+            docLongPressTimerRef.current = null;
+        }
+        docTouchOriginRef.current = null;
+    };
+
+    const startDocLongPress = (e: React.TouchEvent, doc: DokumenItem) => {
+        clearDocLongPress();
+        const touch = e.touches?.[0];
+        if (!touch) return;
+        const x = touch.clientX;
+        const y = touch.clientY;
+        docTouchOriginRef.current = { x, y };
+        docLongPressTimerRef.current = setTimeout(() => {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                navigator.vibrate(15);
+            }
+            openDocQafAtRect(doc, { top: y, bottom: y + 16, left: x, right: x + 16 });
+            clearDocLongPress();
+        }, 450);
+    };
+
+    const moveDocLongPress = (e: React.TouchEvent) => {
+        if (!docTouchOriginRef.current) return;
+        const touch = e.touches?.[0];
+        if (!touch) return;
+        if (Math.abs(touch.clientX - docTouchOriginRef.current.x) > 10 || Math.abs(touch.clientY - docTouchOriginRef.current.y) > 10) {
+            clearDocLongPress();
+        }
+    };
     const [showDocQaSubmenuId, setShowDocQaSubmenuId] = useState<number | null>(null);
     const [skpMappingDoc, setSkpMappingDoc] = useState<DokumenItem | null>(null);
     const [skpMappingYear, setSkpMappingYear] = useState<number>(2026);
@@ -1164,6 +1220,136 @@ export default function ManajemenDokumen() {
                                     </p>
                                 </div>
                             ) : (
+                                <>
+                                    {/* Mobile Card View (< md) */}
+                                    <div className="md:hidden space-y-2.5 p-3">
+                                        {paginatedList.map((doc) => {
+                                            const isQaAll = Number(doc.is_qa_all) === 1;
+                                            const isQaBidang = Number(doc.is_qa_bidang) === 1;
+                                            const isQaPersonal = Number(doc.user_is_qa_personal) === 1;
+                                            const isQA = isQaAll || isQaBidang || isQaPersonal;
+                                            return (
+                                                <div
+                                                    key={`mob-doc-${doc.id}`}
+                                                    className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs space-y-2 select-none"
+                                                    onTouchStart={(e) => startDocLongPress(e, doc)}
+                                                    onTouchMove={moveDocLongPress}
+                                                    onTouchEnd={clearDocLongPress}
+                                                    onTouchCancel={clearDocLongPress}
+                                                >
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                                            {viewMode === 'trash' && (isSuperAdmin || doc.deleted_by === user?.id) && (
+                                                                <input
+                                                                    type="checkbox"
+                                                                    className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer shrink-0"
+                                                                    checked={selectedIds.includes(doc.id)}
+                                                                    onChange={() => toggleSelectOne(doc.id)}
+                                                                />
+                                                            )}
+                                                            <div className="shrink-0 mt-0.5">{getFileIcon(doc.nama_file)}</div>
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="text-xs font-black text-slate-800 break-words leading-snug">
+                                                                    {doc.nama_file}
+                                                                </div>
+                                                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                                                    <span className="text-[10px] font-bold text-slate-400">{formatSize(doc.ukuran)}</span>
+                                                                    {doc.jenis_dokumen_nama && (
+                                                                        <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-black uppercase border border-slate-200">
+                                                                            {doc.jenis_dokumen_nama}
+                                                                        </span>
+                                                                    )}
+                                                                    {doc.bidang_urusan_nama && (
+                                                                        <span className="px-1.5 py-0.5 bg-ppm-blue/10 text-ppm-blue rounded text-[9px] font-black uppercase border border-ppm-blue/20">
+                                                                            {doc.bidang_urusan_nama}
+                                                                        </span>
+                                                                    )}
+                                                                    {isQA && (
+                                                                        <span className="px-1.5 py-0.5 bg-amber-50 text-amber-600 rounded text-[9px] font-black border border-amber-200">
+                                                                            ⚡ QA
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {renderTematikCapsules(doc.tematik_names)}
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                if (activeBalloonDocId === doc.id) {
+                                                                    setActiveBalloonDocId(null);
+                                                                    setBalloonPos(null);
+                                                                } else {
+                                                                    openDocQafAtRect(doc, e.currentTarget.getBoundingClientRect());
+                                                                }
+                                                            }}
+                                                            className="p-1.5 rounded-lg bg-slate-50 text-slate-500 hover:text-ppm-blue border border-slate-200/70 shrink-0"
+                                                            title="Opsi Dokumen (QAF)"
+                                                        >
+                                                            <MoreVertical size={15} />
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-100">
+                                                        {viewMode === 'active' ? (
+                                                            <>
+                                                                <button
+                                                                    onClick={() => setViewingDoc({
+                                                                        path: doc.path,
+                                                                        nama_file: doc.nama_file,
+                                                                        is_private: (doc as any).is_private,
+                                                                        uploaded_by: doc.uploaded_by
+                                                                    })}
+                                                                    className="px-2.5 py-1.5 bg-blue-50 text-ppm-blue rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                                >
+                                                                    <Eye size={13} /> Lihat
+                                                                </button>
+                                                                {canEdit(doc) && (
+                                                                    <>
+                                                                        <button
+                                                                            onClick={() => startEdit(doc)}
+                                                                            className="px-2.5 py-1.5 bg-amber-50 text-amber-700 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                                        >
+                                                                            <Edit2 size={13} /> Edit
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => handleDelete(doc.id)}
+                                                                            className="px-2.5 py-1.5 bg-rose-50 text-rose-600 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                                        >
+                                                                            <Trash2 size={13} /> Hapus
+                                                                        </button>
+                                                                    </>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                {(isSuperAdmin || doc.deleted_by === user?.id) && (
+                                                                    <button
+                                                                        onClick={() => handleRestore(doc.id)}
+                                                                        className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                                    >
+                                                                        <Undo size={13} /> Pulihkan
+                                                                    </button>
+                                                                )}
+                                                                {canDeletePermanently && (isSuperAdmin || doc.deleted_by === user?.id) && (
+                                                                    <button
+                                                                        onClick={() => handleDelete(doc.id)}
+                                                                        className="px-2.5 py-1.5 bg-rose-50 text-rose-600 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                                                                    >
+                                                                        <Trash2 size={13} /> Hapus Permanen
+                                                                    </button>
+                                                                )}
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {/* Desktop Table (>= md) */}
+                                    <div className="hidden md:block">
                                 <table className="w-full text-left border-collapse table-auto">
                                     <thead>
                                         <tr className="bg-slate-50/30 border-b border-slate-100 text-left">
@@ -1221,7 +1407,13 @@ export default function ManajemenDokumen() {
                                                     <td className="px-3 py-2 text-center">
                                                         <span className="text-[9px] font-bold text-slate-300 tabular-nums">{globalIdx}</span>
                                                     </td>
-                                                    <td className="px-3 py-2 max-w-0">
+                                                    <td
+                                                        className="px-3 py-2 max-w-0 select-none sm:select-text"
+                                                        onTouchStart={(e) => startDocLongPress(e, doc)}
+                                                        onTouchMove={moveDocLongPress}
+                                                        onTouchEnd={clearDocLongPress}
+                                                        onTouchCancel={clearDocLongPress}
+                                                    >
                                                     <div className="flex items-center gap-2.5 min-w-0">
                                                         <div className="shrink-0 group-hover:scale-105 transition-transform">
                                                             {getFileIcon(doc.nama_file)}
@@ -1234,8 +1426,8 @@ export default function ManajemenDokumen() {
                                                                 
  
                                                                 
-                                                                 {/* 3-dots button visible on hover */}
-                                                                 <div className="opacity-0 group-hover/docname:opacity-100 transition-opacity relative balloon-container-btn shrink-0">
+                                                                 {/* 3-dots button: always visible on mobile/PWA, hover on desktop */}
+                                                                 <div className="opacity-100 sm:opacity-0 sm:group-hover/docname:opacity-100 transition-opacity relative balloon-container-btn shrink-0">
                                                                      <button 
                                                                          onClick={(e) => {
                                                                              e.stopPropagation();
@@ -1243,29 +1435,7 @@ export default function ManajemenDokumen() {
                                                                                  setActiveBalloonDocId(null);
                                                                                  setBalloonPos(null);
                                                                              } else {
-                                                                                 const rect = e.currentTarget.getBoundingClientRect();
-                                                                                 const popoverWidth = 176; // w-44
-                                                                                 const popoverHeight = 110;
-                                                                                 const submenuWidth = 176;
-                                                                                 
-                                                                                 const spaceBelow = window.innerHeight - rect.bottom;
-                                                                                 const spaceRight = window.innerWidth - rect.right;
-                                                                                 
-                                                                                 const isFlippedVertical = spaceBelow < popoverHeight && rect.top > popoverHeight;
-                                                                                 const flipSubmenuLeft = spaceRight < (popoverWidth + submenuWidth + 20);
-                                                                                 
-                                                                                 const top = isFlippedVertical
-                                                                                     ? rect.top - popoverHeight - 4
-                                                                                     : rect.bottom + 4;
-                                                                                 const left = spaceRight < popoverWidth ? rect.right - popoverWidth : rect.left;
-                                                                                 
-                                                                                 setBalloonPos({
-                                                                                     top,
-                                                                                     left,
-                                                                                     isFlippedVertical,
-                                                                                     flipSubmenuLeft
-                                                                                 });
-                                                                                 setActiveBalloonDocId(doc.id);
+                                                                                 openDocQafAtRect(doc, e.currentTarget.getBoundingClientRect());
                                                                              }
                                                                          }} 
                                                                          className="p-1 hover:bg-slate-100 rounded-md text-slate-400 hover:text-ppm-blue transition-colors flex items-center justify-center cursor-pointer"
@@ -1465,6 +1635,8 @@ export default function ManajemenDokumen() {
                                         })}
                                     </tbody>
                                 </table>
+                                    </div>
+                                </>
                             )}
                         </div>
 

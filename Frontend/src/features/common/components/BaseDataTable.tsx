@@ -263,7 +263,65 @@ export function BaseDataTable<T extends { id: number | string }>({
                 <div className="text-red-600 text-center py-12 font-bold">{error}</div>
             ) : (
                 <>
-                    <div className="overflow-x-auto rounded-xl border border-slate-100 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.02)]">
+                    {/* Mobile Card View (< md) */}
+                    <div className="md:hidden space-y-2.5">
+                        {displayed.length === 0 ? (
+                            <div className="p-8 text-center text-slate-400 font-bold italic bg-white rounded-xl border border-slate-100">
+                                {search ? 'Tidak ada hasil pencarian' : 'Belum ada data'}
+                            </div>
+                        ) : (
+                            displayed.map((item, index) => {
+                                const rowNum = pageSize === 0 ? index + 1 : (currentPage - 1) * pageSize + index + 1;
+                                const primaryCol = columns[0];
+                                const secondaryCols = columns.slice(1);
+                                return (
+                                    <div
+                                        key={`mob-${item.id}`}
+                                        className={`rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-xs space-y-2 ${
+                                            highlightedId == String(item.id) ? 'bg-yellow-50 ring-2 ring-yellow-400' : ''
+                                        }`}
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="flex items-start gap-2 min-w-0 flex-1">
+                                                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-slate-100 text-[10px] font-mono font-bold text-slate-500">
+                                                    #{rowNum}
+                                                </span>
+                                                {primaryCol && (
+                                                    <div className="min-w-0 flex-1 text-xs font-bold text-slate-800 break-words">
+                                                        {primaryCol.render ? primaryCol.render(item, index) : String(item[primaryCol.key as keyof T] || '-')}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {secondaryCols.length > 0 && (
+                                            <div className="grid grid-cols-1 gap-1.5 pt-1.5 border-t border-slate-100 text-xs">
+                                                {secondaryCols.map((col, idx) => (
+                                                    <div key={String(col.key || `mcol-${idx}`)} className="flex items-start justify-between gap-2">
+                                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 pt-0.5">
+                                                            {col.header}
+                                                        </span>
+                                                        <div className="text-right text-slate-700 min-w-0 break-words">
+                                                            {col.render ? col.render(item, index) : String(item[col.key as keyof T] || '-')}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {renderActions && (
+                                            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                                                {renderActions(item)}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })
+                        )}
+                    </div>
+
+                    {/* Desktop Table View (>= md, or when inline add/edit row is active) */}
+                    <div className={`${editingId != null || renderAddRow ? 'block' : 'hidden md:block'} overflow-x-auto rounded-xl border border-slate-100 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.02)]`}>
                         <table className="w-full text-sm">
                             <thead>
                                 <tr>
