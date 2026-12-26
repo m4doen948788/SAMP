@@ -748,7 +748,7 @@ const profilPegawaiController = {
             };
 
             const secret = process.env.JWT_SECRET || 'fallback_secret_key_123';
-            const token = jwt.sign(payloadToken, secret, { expiresIn: process.env.JWT_EXPIRES_IN || '24h' });
+            const token = jwt.sign(payloadToken, secret, { expiresIn: process.env.JWT_EXPIRES_IN || '30d' });
 
             console.log(`[DEBUG] Update Account SUCCESS: UserID=${userId}. New Token Generated.`);
             res.json({ 

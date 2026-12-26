@@ -117,7 +117,7 @@ interface LoginFormContentProps {
   brandPrimary: string;
   brandSecondary: string;
   apiUrl: string;
-  onLoginSuccess: (token: string, user: any) => void;
+  onLoginSuccess: (token: string, user: any, rememberMe?: boolean) => void;
 }
 
 /**
@@ -133,6 +133,11 @@ const LoginFormContent: React.FC<LoginFormContentProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    (Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+      (window.navigator as any)?.standalone === true);
   const [captchaCode, setCaptchaCode] = useState('');
   const [captchaInput, setCaptchaInput] = useState('');
   const [isRefreshingCaptcha, setIsRefreshingCaptcha] = useState(false);
@@ -187,7 +192,7 @@ const LoginFormContent: React.FC<LoginFormContentProps> = ({
       if (data.success) {
         setTimeout(() => {
           window.history.replaceState({}, '', '/?page=dashboard');
-          onLoginSuccess(data.data.token, data.data.user);
+          onLoginSuccess(data.data.token, data.data.user, rememberMe);
           window.location.href = '/?page=dashboard';
         }, 600);
       } else {
@@ -341,6 +346,25 @@ const LoginFormContent: React.FC<LoginFormContentProps> = ({
             />
           </div>
         </div>
+      </div>
+
+      {/* Opsi Ingat Perangkat (Browser Desktop/Biasa) atau Info PWA */}
+      <div className="flex items-center justify-between pt-0.5">
+        {isStandalonePwa ? (
+          <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg w-full text-center">
+            Mode Aplikasi PWA: sesi tetap aktif hingga Anda keluar
+          </span>
+        ) : (
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-600 hover:text-slate-800">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500/30 cursor-pointer"
+            />
+            <span>Ingat perangkat ini (tetap masuk)</span>
+          </label>
+        )}
       </div>
 
       {/* Submit Button (SAMP Signature Gradient) */}
@@ -561,7 +585,7 @@ export const Login: React.FC = () => {
               brandPrimary={brandPrimary}
               brandSecondary={brandSecondary}
               apiUrl={API_URL}
-              onLoginSuccess={(token, user) => login(token, user)}
+              onLoginSuccess={(token, user, remember) => login(token, user, remember)}
             />
 
           </div>

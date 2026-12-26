@@ -33,11 +33,19 @@ interface User {
     };
 }
 
+const isPwaStandalone = (): boolean =>
+    typeof window !== 'undefined' &&
+    (Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+        (window.navigator as any)?.standalone === true);
+
+const shouldRestorePersistentAuth = (): boolean =>
+    isPwaStandalone() || (typeof window !== 'undefined' && localStorage.getItem('auth_persistent') === 'true');
+
 interface AuthContextType {
     user: User | null;
     token: string | null;
     isAuthenticated: boolean;
-    login: (token: string, user: User) => void;
+    login: (token: string, user: User, rememberMe?: boolean) => void;
     logout: () => void;
     updateUser: (newData: Partial<User>) => void;
 }
@@ -58,10 +66,25 @@ interface AuthProviderProps {
 }
 
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
-    const [token, setToken] = useState<string | null>(() => sessionStorage.getItem('token'));
+    const [token, setToken] = useState<string | null>(() => {
+        const sessionToken = sessionStorage.getItem('token');
+        if (sessionToken) return sessionToken;
+        if (shouldRestorePersistentAuth()) {
+            const localToken = localStorage.getItem('token');
+            if (localToken) {
+                sessionStorage.setItem('token', localToken);
+                return localToken;
+            }
+        }
+        return null;
+    });
     const [user, setUser] = useState<User | null>(() => {
-        const storedUser = sessionStorage.getItem('user');
+        const sessionUser = sessionStorage.getItem('user');
+        const storedUser = sessionUser || (shouldRestorePersistentAuth() ? localStorage.getItem('user') : null);
         if (storedUser) {
+            if (!sessionUser) {
+                sessionStorage.setItem('user', storedUser);
+            }
             try {
                 return JSON.parse(storedUser);
             } catch (e) {
@@ -72,9 +95,20 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         return null;
     });
 
-    const login = (newToken: string, newUser: User) => {
+    const login = (newToken: string, newUser: User, rememberMe = false) => {
+        const serializedUser = JSON.stringify(newUser);
+        const persist = isPwaStandalone() || Boolean(rememberMe);
+        if (persist) {
+            localStorage.setItem('token', newToken);
+            localStorage.setItem('user', serializedUser);
+            localStorage.setItem('auth_persistent', 'true');
+        } else {
+            localStorage.removeItem('token');
+            localStorage.removeItem('user');
+            localStorage.removeItem('auth_persistent');
+        }
         sessionStorage.setItem('token', newToken);
-        sessionStorage.setItem('user', JSON.stringify(newUser));
+        sessionStorage.setItem('user', serializedUser);
         sessionStorage.setItem('fresh_login_session', 'true');
         sessionStorage.removeItem('skp_login_checked');
         setToken(newToken);
@@ -82,6 +116,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     };
 
     const logout = () => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        localStorage.removeItem('auth_persistent');
         sessionStorage.removeItem('token');
         sessionStorage.removeItem('user');
         sessionStorage.removeItem('app-theme');
@@ -95,8 +132,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     const updateUser = (newData: Partial<User>) => {
         if (user) {
             const updatedUser = { ...user, ...newData };
+            const serialized = JSON.stringify(updatedUser);
             setUser(updatedUser);
-            sessionStorage.setItem('user', JSON.stringify(updatedUser));
+            if (shouldRestorePersistentAuth()) {
+                localStorage.setItem('user', serialized);
+            }
+            sessionStorage.setItem('user', serialized);
         }
     };
 
@@ -112,7 +153,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
                     const freshUser = data.data;
                     setUser((prev) => {
                         const updatedUser = { ...prev, ...freshUser };
-                        sessionStorage.setItem('user', JSON.stringify(updatedUser));
+                        const serialized = JSON.stringify(updatedUser);
+                        if (shouldRestorePersistentAuth()) {
+                            localStorage.setItem('user', serialized);
+                        }
+                        sessionStorage.setItem('user', serialized);
                         return updatedUser;
                     });
                 } else if (res.status === 401) {

@@ -50,7 +50,7 @@ const request = async (path: string, method = 'GET', body?: any, timeoutMs: numb
   }
 
   const performRequest = async () => {
-    const token = sessionStorage.getItem('token');
+    const token = sessionStorage.getItem('token') || localStorage.getItem('token');
     const headers: HeadersInit = {};
 
     if (!(body instanceof FormData)) {
@@ -79,7 +79,9 @@ const request = async (path: string, method = 'GET', body?: any, timeoutMs: numb
 
       // Handle unauthorized/expired token globally
       if (res.status === 401) {
-        if (sessionStorage.getItem('token')) {
+        if (sessionStorage.getItem('token') || localStorage.getItem('token')) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
           sessionStorage.removeItem('token');
           sessionStorage.removeItem('user');
           window.location.href = '/login';
@@ -124,7 +126,7 @@ const request = async (path: string, method = 'GET', body?: any, timeoutMs: numb
 };
 
 const requestNoRedirect = async (path: string, method = 'GET', body?: any) => {
-  const token = sessionStorage.getItem('token');
+  const token = sessionStorage.getItem('token') || localStorage.getItem('token');
   const headers: HeadersInit = {};
   if (!(body instanceof FormData)) headers['Content-Type'] = 'application/json';
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -156,7 +158,7 @@ export const requestWithProgress = (
 ): Promise<any> => {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const token = sessionStorage.getItem('token');
+    const token = sessionStorage.getItem('token') || localStorage.getItem('token');
     
     xhr.open(method, `${API_URL}${path}`, true);
     
@@ -173,7 +175,9 @@ export const requestWithProgress = (
     
     xhr.onload = () => {
       if (xhr.status === 401) {
-        if (sessionStorage.getItem('token')) {
+        if (sessionStorage.getItem('token') || localStorage.getItem('token')) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
           sessionStorage.removeItem('token');
           sessionStorage.removeItem('user');
           window.location.href = '/login';

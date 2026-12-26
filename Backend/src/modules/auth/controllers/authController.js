@@ -86,7 +86,7 @@ const authController = {
 
             // Sign Token
             const secret = process.env.JWT_SECRET || 'fallback_secret_key_123';
-            const token = jwt.sign(payload, secret, { expiresIn: process.env.JWT_EXPIRES_IN || '24h' });
+            const token = jwt.sign(payload, secret, { expiresIn: process.env.JWT_EXPIRES_IN || '30d' });
 
             // Update last_login_at in profil_pegawai
             if (user.profil_pegawai_id) {

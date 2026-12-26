@@ -70,6 +70,7 @@ export const DraggableTodoListWidget: React.FC = () => {
   const [draggedTodoId, setDraggedTodoId] = useState<number | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<{ id: number; position: 'above' | 'below' } | null>(null);
   const dragStartXRef = useRef<number>(0);
+  const lastDragClientXRef = useRef<number>(0);
 
   // Active/selected item in List View (for displaying 3-dots on click in mobile/PWA)
   const [activeTodoId, setActiveTodoId] = useState<number | null>(null);
@@ -680,13 +681,34 @@ export const DraggableTodoListWidget: React.FC = () => {
     }
   };
 
-  // Toggle Sub-Item Indent/Outdent Action (1-Click Shortcut)
-  const handleIndent = async (todo: TodoItem, prevSiblingId: number | null) => {
-    if (!prevSiblingId) return;
-    const newParentId = prevSiblingId;
-    setTodos(prev => prev.map(t => t.id === todo.id ? { ...t, parent_id: newParentId } : t));
+  // Helper: cek apakah targetId adalah turunan (descendant) dari rootId (mencegah siklus parent_id)
+  const isDescendantOf = (candidateId: number, rootId: number): boolean => {
+    const visited = new Set<number>();
+    let currId: number | null | undefined = candidateId;
+    while (currId) {
+      if (currId === rootId) return true;
+      if (visited.has(currId)) break;
+      visited.add(currId);
+      const node = todos.find(t => t.id === currId);
+      currId = node?.parent_id || null;
+    }
+    return false;
+  };
+
+  // Helper: naik 1 level (jika sudah root/task utama, kembalikan null / berhenti)
+  const getOutdentParentId = (todo: TodoItem): number | null => {
+    if (!todo.parent_id) return null;
+    const parent = todos.find(t => t.id === todo.parent_id);
+    return parent?.parent_id || null;
+  };
+
+  // Toggle Sub-Item Indent/Outdent Action (1-Click / Drag Shortcut)
+  const handleIndent = async (todo: TodoItem, targetParentId: number | null) => {
+    if (!targetParentId || targetParentId === todo.id || targetParentId === todo.parent_id) return;
+    if (isDescendantOf(targetParentId, todo.id)) return;
+    setTodos(prev => prev.map(t => t.id === todo.id ? { ...t, parent_id: targetParentId } : t));
     try {
-      await api.todo.update(todo.id, { parent_id: newParentId });
+      await api.todo.update(todo.id, { parent_id: targetParentId });
       fetchTodos();
     } catch (err) {
       console.error('Failed to indent todo:', err);
@@ -695,9 +717,11 @@ export const DraggableTodoListWidget: React.FC = () => {
   };
 
   const handleOutdent = async (todo: TodoItem) => {
-    setTodos(prev => prev.map(t => t.id === todo.id ? { ...t, parent_id: null } : t));
+    if (!todo.parent_id) return; // Sudah tugas utama -> berhenti
+    const nextParentId = getOutdentParentId(todo);
+    setTodos(prev => prev.map(t => t.id === todo.id ? { ...t, parent_id: nextParentId } : t));
     try {
-      await api.todo.update(todo.id, { parent_id: null });
+      await api.todo.update(todo.id, { parent_id: nextParentId });
       fetchTodos();
     } catch (err) {
       console.error('Failed to outdent todo:', err);
@@ -771,6 +795,7 @@ export const DraggableTodoListWidget: React.FC = () => {
   const handleItemDragStart = (e: React.DragEvent, id: number) => {
     setDraggedTodoId(id);
     dragStartXRef.current = e.clientX;
+    lastDragClientXRef.current = e.clientX;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', String(id));
   };
@@ -778,6 +803,7 @@ export const DraggableTodoListWidget: React.FC = () => {
   const handleItemDragOver = (e: React.DragEvent, targetId: number) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
+    if (e.clientX > 0) lastDragClientXRef.current = e.clientX;
     if (!draggedTodoId || draggedTodoId === targetId) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
@@ -796,33 +822,49 @@ export const DraggableTodoListWidget: React.FC = () => {
     setDragOverTarget(prev => (prev?.id === targetId ? null : prev));
   };
 
-  // When dragged to the left and released on container or anywhere:
+  // When dragged to the left/right and released on container or same item:
   const handleContainerDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
+    if (e.clientX > 0) lastDragClientXRef.current = e.clientX;
+  };
+
+  const handleHorizontalDragAction = async (todo: TodoItem, finalDx: number) => {
+    if (finalDx < -15) {
+      if (todo.parent_id) {
+        await handleOutdent(todo); // Naik 1 level
+      }
+      return true;
+    }
+    if (finalDx > 15) {
+      const idx = filteredTodos.findIndex(t => t.id === todo.id);
+      const prevItem = idx > 0 ? filteredTodos[idx - 1] : null;
+      if (prevItem && prevItem.id !== todo.id && !isDescendantOf(prevItem.id, todo.id)) {
+        await handleIndent(todo, prevItem.id); // Jadi sub-task / sub-sub-task item di atasnya
+      }
+      return true;
+    }
+    return false;
   };
 
   const handleContainerDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     if (!draggedTodoId) return;
-    const finalDx = e.clientX - dragStartXRef.current;
+    const endX = e.clientX || lastDragClientXRef.current;
+    const finalDx = endX - dragStartXRef.current;
+    const current = todos.find(t => t.id === draggedTodoId);
     setDragOverTarget(null);
-    
-    // If dragged to the left by >= 10px and is a sub-item -> outdent to main item immediately!
-    if (finalDx < -10) {
-      const current = todos.find(t => t.id === draggedTodoId);
-      if (current && current.parent_id) {
-        setDraggedTodoId(null);
-        await handleOutdent(current);
-      }
-    } else {
-      setDraggedTodoId(null);
+    setDraggedTodoId(null);
+
+    if (current) {
+      await handleHorizontalDragAction(current, finalDx);
     }
   };
 
   const handleItemDrop = async (e: React.DragEvent, targetId: number) => {
     e.preventDefault();
-    const finalDx = e.clientX - dragStartXRef.current;
+    const endX = e.clientX || lastDragClientXRef.current;
+    const finalDx = endX - dragStartXRef.current;
 
     if (!draggedTodoId) return;
     const currentDraggedId = draggedTodoId;
@@ -832,33 +874,37 @@ export const DraggableTodoListWidget: React.FC = () => {
 
     const fromIdx = hierarchicalTodos.findIndex(t => t.id === currentDraggedId);
     const toIdx = hierarchicalTodos.findIndex(t => t.id === targetId);
-    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    if (fromIdx < 0 || toIdx < 0) return;
 
-    const insertIdx = fromIdx < toIdx 
+    // Jika di-drop di baris yang sama (tarik horizontal kanan/kiri)
+    if (fromIdx === toIdx) {
+      const current = hierarchicalTodos[fromIdx];
+      await handleHorizontalDragAction(current, finalDx);
+      return;
+    }
+
+    const insertIdx = fromIdx < toIdx
       ? (currentPosition === 'above' ? toIdx - 1 : toIdx)
       : (currentPosition === 'above' ? toIdx : toIdx + 1);
 
     const listCopy = [...hierarchicalTodos];
     const [movedItem] = listCopy.splice(fromIdx, 1);
 
-    // Responsive thresholds:
-    // finalDx < -10: Dragged left -> becomes a main item (outdent)
-    // finalDx > 15: Dragged right -> becomes a sub-item of the preceding item
-    let newParentId = movedItem.parent_id;
+    // Threshold horizontal:
+    // finalDx < -15: Geser kiri -> naik 1 level (berhenti jika sudah task utama)
+    // finalDx > 15: Geser kanan -> jadi sub-task / sub-sub-task dari item tepat di atasnya
+    let newParentId = movedItem.parent_id || null;
 
-    if (finalDx < -10) {
-      // Dragged left -> main item
-      newParentId = null;
+    if (finalDx < -15) {
+      newParentId = getOutdentParentId(movedItem);
     } else if (finalDx > 15) {
-      // Dragged right -> becomes a sub-item of the item above it
       const precedingItem = listCopy[insertIdx - 1] || listCopy[insertIdx];
-      if (precedingItem && precedingItem.id !== movedItem.id) {
-        newParentId = precedingItem.parent_id || precedingItem.id;
+      if (precedingItem && precedingItem.id !== movedItem.id && !isDescendantOf(precedingItem.id, movedItem.id)) {
+        newParentId = precedingItem.id;
       }
     } else {
-      // Standard reorder without horizontal displacement
       const targetItem = hierarchicalTodos[toIdx];
-      if (targetItem && targetItem.id !== movedItem.id) {
+      if (targetItem && targetItem.id !== movedItem.id && !isDescendantOf(targetItem.id, movedItem.id)) {
         newParentId = targetItem.parent_id || null;
       }
     }
@@ -981,34 +1027,45 @@ export const DraggableTodoListWidget: React.FC = () => {
     }
   };
 
-  // Structured Hierarchical List (Main tasks with their nested sub-tasks)
-  const hierarchicalTodos = useMemo(() => {
-    const mainTasks = todos.filter(t => !t.parent_id);
-    const subMap = new Map<number, TodoItem[]>();
+  // Structured Hierarchical List (Recursive Tree: mendukung task -> sub-task -> sub-sub-task, dst)
+  const { hierarchicalTodos, todoDepthMap } = useMemo(() => {
+    const todoIds = new Set(todos.map(t => t.id));
+    const childrenMap = new Map<number | null, TodoItem[]>();
 
-    todos.filter(t => t.parent_id).forEach(sub => {
-      const list = subMap.get(sub.parent_id!) || [];
-      list.push(sub);
-      subMap.set(sub.parent_id!, list);
+    todos.forEach(t => {
+      const effectiveParentId = t.parent_id && todoIds.has(t.parent_id) ? t.parent_id : null;
+      const list = childrenMap.get(effectiveParentId) || [];
+      list.push(t);
+      childrenMap.set(effectiveParentId, list);
     });
 
     const result: TodoItem[] = [];
-    mainTasks.forEach(main => {
-      result.push(main);
-      const subs = subMap.get(main.id);
-      if (subs && subs.length > 0) {
-        result.push(...subs);
-      }
-    });
+    const depthMap = new Map<number, number>();
+    const visited = new Set<number>();
 
-    const includedIds = new Set(result.map(t => t.id));
+    const traverse = (parentId: number | null, depth: number) => {
+      const children = childrenMap.get(parentId) || [];
+      for (const child of children) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        depthMap.set(child.id, depth);
+        result.push(child);
+        traverse(child.id, depth + 1);
+      }
+    };
+
+    traverse(null, 0);
+
+    // Fallback jika ada siklus terisolasi
     todos.forEach(t => {
-      if (!includedIds.has(t.id)) {
+      if (!visited.has(t.id)) {
+        visited.add(t.id);
+        depthMap.set(t.id, 0);
         result.push(t);
       }
     });
 
-    return result;
+    return { hierarchicalTodos: result, todoDepthMap: depthMap };
   }, [todos]);
 
   // Sub-items count per parent
@@ -1022,13 +1079,25 @@ export const DraggableTodoListWidget: React.FC = () => {
     return map;
   }, [todos]);
 
-  // Filtered List based on active tab and collapsed parents
+  // Filtered List based on active tab and collapsed ancestors
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
   const filteredTodos = useMemo(() => {
+    const todoMap = new Map(todos.map(t => [t.id, t]));
+    const hasCollapsedAncestor = (item: TodoItem): boolean => {
+      let currParentId = item.parent_id;
+      const seen = new Set<number>();
+      while (currParentId) {
+        if (collapsedParentIds.has(currParentId)) return true;
+        if (seen.has(currParentId)) break;
+        seen.add(currParentId);
+        currParentId = todoMap.get(currParentId)?.parent_id || null;
+      }
+      return false;
+    };
+
     return hierarchicalTodos.filter(t => {
-      // If this is a sub-task and its parent is collapsed, hide it!
-      if (t.parent_id && collapsedParentIds.has(t.parent_id)) {
+      if (hasCollapsedAncestor(t)) {
         return false;
       }
 
@@ -1037,45 +1106,58 @@ export const DraggableTodoListWidget: React.FC = () => {
       if (isDone) return false;
       return !t.due_date || t.due_date <= todayStr;
     });
-  }, [hierarchicalTodos, activeTab, todayStr, collapsedParentIds]);
+  }, [todos, hierarchicalTodos, activeTab, todayStr, collapsedParentIds]);
 
   // Determine where to render the inline sub-item input in List View
   const isLastItemOfActiveParent = useMemo(() => {
     if (!addingSubItemParentId) return null;
-    const relatedItems = filteredTodos.filter(t => t.id === addingSubItemParentId || t.parent_id === addingSubItemParentId);
+    const isUnderActiveParent = (item: TodoItem): boolean => {
+      if (item.id === addingSubItemParentId) return true;
+      let curr = item.parent_id;
+      const seen = new Set<number>();
+      while (curr) {
+        if (curr === addingSubItemParentId) return true;
+        if (seen.has(curr)) break;
+        seen.add(curr);
+        curr = todos.find(x => x.id === curr)?.parent_id || null;
+      }
+      return false;
+    };
+    const relatedItems = filteredTodos.filter(isUnderActiveParent);
     if (relatedItems.length === 0) return null;
     return relatedItems[relatedItems.length - 1].id;
-  }, [filteredTodos, addingSubItemParentId]);
+  }, [todos, filteredTodos, addingSubItemParentId]);
 
-  // Grouped tasks for Grid/Card View (1 box contains main task + its sub-items)
+  // Grouped tasks for Grid/Card View (1 box contains root task + all recursive descendants)
   const groupedMainTasks = useMemo(() => {
-    const mainTasks = todos.filter(t => !t.parent_id);
-    const subMap = new Map<number, TodoItem[]>();
+    const todoIds = new Set(todos.map(t => t.id));
+    const mainTasks = todos.filter(t => !t.parent_id || !todoIds.has(t.parent_id));
+    const childrenMap = new Map<number, TodoItem[]>();
 
-    todos.filter(t => t.parent_id).forEach(sub => {
-      const list = subMap.get(sub.parent_id!) || [];
-      list.push(sub);
-      subMap.set(sub.parent_id!, list);
+    todos.forEach(t => {
+      if (t.parent_id && todoIds.has(t.parent_id)) {
+        const list = childrenMap.get(t.parent_id) || [];
+        list.push(t);
+        childrenMap.set(t.parent_id, list);
+      }
     });
 
-    const groups = mainTasks.map(main => ({
+    const collectDescendants = (parentId: number, visited = new Set<number>()): TodoItem[] => {
+      const result: TodoItem[] = [];
+      const direct = childrenMap.get(parentId) || [];
+      for (const child of direct) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        result.push(child);
+        result.push(...collectDescendants(child.id, visited));
+      }
+      return result;
+    };
+
+    return mainTasks.map(main => ({
       main,
-      subs: subMap.get(main.id) || []
+      subs: collectDescendants(main.id)
     }));
-
-    // In case of orphan sub-tasks whose parent is missing
-    const mainIds = new Set(mainTasks.map(m => m.id));
-    const orphanSubs = todos.filter(t => t.parent_id && !mainIds.has(t.parent_id));
-    if (orphanSubs.length > 0) {
-      orphanSubs.forEach(orphan => {
-        groups.push({
-          main: orphan,
-          subs: []
-        });
-      });
-    }
-
-    return groups;
   }, [todos]);
 
   // Filtered Cards for Grid View
@@ -1780,6 +1862,8 @@ export const DraggableTodoListWidget: React.FC = () => {
                 const isOverdue = !isCompleted && todo.due_date && todo.due_date < todayStr;
                 const isDueToday = !isCompleted && todo.due_date && todo.due_date === todayStr;
                 const isSubItem = Boolean(todo.parent_id);
+                const depth = todoDepthMap.get(todo.id) || 0;
+                const indentPx = depth > 0 ? Math.min(depth, 5) * 20 : 0;
                 const isBeingEdited = editingTodoId === todo.id;
 
                 // Expand / Collapse metadata
@@ -1797,7 +1881,10 @@ export const DraggableTodoListWidget: React.FC = () => {
                   <React.Fragment key={todo.id}>
                     {/* Visual Drop Indicator: Posisi Di Atas Item */}
                     {isDropTargetAbove && (
-                      <div className={`relative flex items-center my-1 pointer-events-none transition-all duration-150 animate-in fade-in-50 ${isSubItem ? 'ml-6' : ''}`}>
+                      <div
+                        style={{ marginLeft: indentPx ? `${indentPx}px` : undefined }}
+                        className="relative flex items-center my-1 pointer-events-none transition-all duration-150 animate-in fade-in-50"
+                      >
                         <div
                           className="w-2.5 h-2.5 rounded-full border-2 border-white shadow-xs -ml-1 shrink-0 z-20"
                           style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
@@ -1822,16 +1909,15 @@ export const DraggableTodoListWidget: React.FC = () => {
                       onDragLeave={e => handleItemDragLeave(e, todo.id)}
                       onDrop={e => handleItemDrop(e, todo.id)}
                       onDragEnd={async (e) => {
-                        const finalDx = e.clientX - dragStartXRef.current;
+                        const endX = e.clientX || lastDragClientXRef.current;
+                        const finalDx = endX - dragStartXRef.current;
                         setDraggedTodoId(null);
                         setDragOverTarget(null);
-                        // Outdent cleanly even if dropped outside an element
-                        if (finalDx < -10 && todo.parent_id) {
-                          await handleOutdent(todo);
-                        }
+                        await handleHorizontalDragAction(todo, finalDx);
                       }}
+                      style={{ marginLeft: indentPx ? `${indentPx}px` : undefined }}
                       className={`group/todo flex flex-col rounded-xl border transition-all duration-150 cursor-pointer ${
-                        isSubItem ? 'ml-6 pl-2 border-l-2 border-l-slate-400 bg-slate-50/60' : 'bg-white'
+                        depth > 0 ? 'pl-2 border-l-2 border-l-slate-400 bg-slate-50/60' : 'bg-white'
                       } ${
                         draggedTodoId === todo.id
                           ? 'opacity-40 bg-slate-100 border-dashed border-slate-400 scale-[0.99]'
@@ -1937,32 +2023,26 @@ export const DraggableTodoListWidget: React.FC = () => {
                           {/* Drag Handle (Titik Enam) */}
                           <div 
                             className="cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-700 mt-0.5 shrink-0 select-none" 
-                            title="Geser posisi (geser kiri untuk tugas utama, geser kanan untuk sub-tugas)"
+                            title="Geser kiri: naik 1 level | Geser kanan: jadikan sub-tugas item di atasnya"
                           >
                             <GripVertical size={13} />
                           </div>
 
-                          {/* Expand/Collapse Chevron (for main tasks with children) or Connector (for sub-tasks) */}
-                          {!isSubItem ? (
-                            childCount > 0 ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleCollapse(todo.id);
-                                }}
-                                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors cursor-pointer shrink-0 mt-0.5"
-                                title={isCollapsed ? 'Tampilkan sub-tugas' : 'Sembunyikan sub-tugas'}
-                              >
-                                {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                              </button>
-                            ) : (
-                              <div className="w-3.5 shrink-0" />
-                            )
+                          {/* Expand/Collapse Chevron (hanya jika punya sub-tugas) */}
+                          {childCount > 0 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCollapse(todo.id);
+                              }}
+                              className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors cursor-pointer shrink-0 mt-0.5"
+                              title={isCollapsed ? 'Tampilkan sub-tugas' : 'Sembunyikan sub-tugas'}
+                            >
+                              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                            </button>
                           ) : (
-                            <span className="text-slate-400 mt-0.5 shrink-0" title="Sub-tugas">
-                              <CornerDownRight size={12} />
-                            </span>
+                            <div className="w-3.5 shrink-0" />
                           )}
 
                           {/* Checkbox */}
@@ -1990,7 +2070,7 @@ export const DraggableTodoListWidget: React.FC = () => {
                               </p>
 
                               {/* Collapsed sub-items indicator badge */}
-                              {!isSubItem && childCount > 0 && isCollapsed && (
+                              {childCount > 0 && isCollapsed && (
                                 <button
                                   type="button"
                                   onClick={() => toggleCollapse(todo.id)}
@@ -2024,9 +2104,9 @@ export const DraggableTodoListWidget: React.FC = () => {
                                 {priorityLabel(todo.priority)}
                               </span>
 
-                              {isSubItem && (
+                              {depth > 0 && (
                                 <span className="px-1 py-0.2 rounded text-[8px] bg-slate-100 text-slate-500 font-normal">
-                                  Sub
+                                  {depth === 1 ? 'Sub' : `Sub ${depth}`}
                                 </span>
                               )}
                             </div>
@@ -2037,33 +2117,36 @@ export const DraggableTodoListWidget: React.FC = () => {
                             {/* Tombol Tambah Sub-Item (+) */}
                             <button
                               type="button"
-                              onClick={() => handleStartAddSubItem(todo.parent_id || todo.id)}
+                              onClick={() => handleStartAddSubItem(todo.id)}
                               className="p-1 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
                               title="Tambah Sub-Item (+)"
                             >
                               <Plus size={13} strokeWidth={2.5} />
                             </button>
 
-                            {/* Indent / Outdent Quick Action */}
-                            {isSubItem ? (
+                            {/* Outdent 1 level */}
+                            {isSubItem && (
                               <button
                                 type="button"
                                 onClick={() => handleOutdent(todo)}
                                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
-                                title="Kembalikan jadi tugas utama (Geser kiri)"
+                                title="Naik 1 level (Geser kiri)"
                               >
                                 <CornerUpLeft size={12} />
                               </button>
-                            ) : prevItem ? (
+                            )}
+
+                            {/* Indent under item directly above */}
+                            {prevItem && prevItem.id !== todo.parent_id && !isDescendantOf(prevItem.id, todo.id) && (
                               <button
                                 type="button"
                                 onClick={() => handleIndent(todo, prevItem.id)}
                                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
-                                title="Jadikan sub-tugas (Geser kanan)"
+                                title="Jadikan sub-tugas item di atasnya (Geser kanan)"
                               >
                                 <CornerDownRight size={12} />
                               </button>
-                            ) : null}
+                            )}
 
                             {/* Edit Button (Icon Pensil di sebelah icon tempat sampah) */}
                             <button
@@ -2108,7 +2191,10 @@ export const DraggableTodoListWidget: React.FC = () => {
 
                     {/* Visual Drop Indicator: Posisi Di Bawah Item */}
                     {isDropTargetBelow && (
-                      <div className={`relative flex items-center my-1 pointer-events-none transition-all duration-150 animate-in fade-in-50 ${isSubItem ? 'ml-6' : ''}`}>
+                      <div
+                        style={{ marginLeft: indentPx ? `${indentPx}px` : undefined }}
+                        className="relative flex items-center my-1 pointer-events-none transition-all duration-150 animate-in fade-in-50"
+                      >
                         <div
                           className="w-2.5 h-2.5 rounded-full border-2 border-white shadow-xs -ml-1 shrink-0 z-20"
                           style={{ backgroundColor: 'var(--theme-color-1, #0097fe)' }}
@@ -2258,7 +2344,7 @@ export const DraggableTodoListWidget: React.FC = () => {
                     onClick={() => {
                       setMobileMenuTarget(null);
                       setActiveTodoId(null);
-                      handleStartAddSubItem(todo.parent_id || todo.id);
+                      handleStartAddSubItem(todo.id);
                     }}
                     className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 transition-colors text-left cursor-pointer"
                   >
@@ -2268,8 +2354,8 @@ export const DraggableTodoListWidget: React.FC = () => {
                     <span>Tambah Sub-Tugas</span>
                   </button>
 
-                  {/* Indent / Outdent */}
-                  {isSubItem ? (
+                  {/* Outdent 1 level */}
+                  {isSubItem && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2282,9 +2368,12 @@ export const DraggableTodoListWidget: React.FC = () => {
                       <div className="w-6 h-6 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
                         <CornerUpLeft size={13} />
                       </div>
-                      <span>Jadikan Tugas Utama</span>
+                      <span>Naik 1 Level</span>
                     </button>
-                  ) : prevItem ? (
+                  )}
+
+                  {/* Indent under item directly above */}
+                  {prevItem && prevItem.id !== todo.parent_id && !isDescendantOf(prevItem.id, todo.id) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2297,9 +2386,9 @@ export const DraggableTodoListWidget: React.FC = () => {
                       <div className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
                         <CornerDownRight size={13} />
                       </div>
-                      <span>Jadikan Sub-Tugas</span>
+                      <span>Jadikan Sub-Tugas Di Atasnya</span>
                     </button>
-                  ) : null}
+                  )}
 
                   {/* Ubah Tugas */}
                   <button

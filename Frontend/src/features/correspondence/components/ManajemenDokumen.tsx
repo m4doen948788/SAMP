@@ -3,6 +3,7 @@ import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
 import { openQafShareModal } from '@/src/components/shared/QafShareModal';
+import { shareCopyViaOs } from '@/src/utils/qafCopyShare';
 import { 
     FileText, 
     FileSpreadsheet,
@@ -1330,6 +1331,23 @@ export default function ManajemenDokumen() {
                                                                                      title: doc.nama_file,
                                                                                      url: doc.path || null,
                                                                                  });
+                                                                             }}
+                                                                             onSendCopy={async () => {
+                                                                                 setActiveBalloonDocId(null);
+                                                                                 setBalloonPos(null);
+                                                                                 if (!doc.path) {
+                                                                                     showMsg('error', 'Path file tidak ditemukan.');
+                                                                                     return;
+                                                                                 }
+                                                                                 const res = await shareCopyViaOs({
+                                                                                     title: doc.nama_file,
+                                                                                     fileName: doc.nama_file,
+                                                                                     url: doc.path,
+                                                                                     isFile: true,
+                                                                                 });
+                                                                                 if (res.message && !res.cancelled) {
+                                                                                     showMsg(res.success ? 'success' : 'error', res.message);
+                                                                                 }
                                                                              }}
                                                                          />
                                                                      )}

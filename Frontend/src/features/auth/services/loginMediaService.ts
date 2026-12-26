@@ -16,6 +16,7 @@ export interface WallpaperItem {
   location: string;
   district: string;
   author: string;
+  mapsUrl?: string;
   imageUrl: string;
 }
 

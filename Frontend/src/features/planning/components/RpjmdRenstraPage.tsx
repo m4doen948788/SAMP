@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { QafPopover } from '../../../components/shared/QafPopover';
 import { openQafShareModal } from '../../../components/shared/QafShareModal';
+import { shareCopyViaOs } from '../../../utils/qafCopyShare';
 import { api, API_URL } from '@/src/services/api';
 import { getFileViewerUrl } from '@/src/utils/fileViewer';
 
@@ -2756,6 +2757,12 @@ const RpjmdRenstraPage: React.FC = () => {
               url: `/#rpjmd-renstra?id=${qafAnchor.item.id}`,
             });
             setQafAnchor(null);
+          }}
+          onSendCopy={() => {
+            const title = qafAnchor.item.nama_sub_kegiatan || 'Item RPJMD / Renstra';
+            const url = `/#rpjmd-renstra?id=${qafAnchor.item.id}`;
+            setQafAnchor(null);
+            shareCopyViaOs({ title, url, isFile: false });
           }}
         />
       )}

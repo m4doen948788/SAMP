@@ -39,6 +39,10 @@ interface QafPopoverProps {
   // Option 6: Bagikan (Share Internal + Deep-Link)
   onShare?: () => void;
   shareTitle?: string;
+
+  // Option 7: Kirim Salinan (OS/PWA Share Sheet: WhatsApp, Drive, Telegram, dll)
+  onSendCopy?: () => void;
+  sendCopyTitle?: string;
 }
 
 export const QafPopover: React.FC<QafPopoverProps> = ({
@@ -72,6 +76,9 @@ export const QafPopover: React.FC<QafPopoverProps> = ({
 
   onShare,
   shareTitle,
+
+  onSendCopy,
+  sendCopyTitle,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const [showSubmenu, setShowSubmenu] = useState(false);
@@ -345,6 +352,22 @@ export const QafPopover: React.FC<QafPopoverProps> = ({
         >
           <Icons.Share2 size={12} className="opacity-70" />
           <span>Bagikan (Share)</span>
+        </button>
+      )}
+
+      {/* 5. Kirim Salinan (Share Sheet PWA/WA/Aplikasi Lain) */}
+      {onSendCopy && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSendCopy();
+          }}
+          className="w-full text-left px-2.5 py-1.5 text-[10px] font-bold hover:bg-black/5 dark:hover:bg-white/10 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+          title={sendCopyTitle || 'Kirim salinan file/tautan via WhatsApp atau aplikasi lain'}
+        >
+          <Icons.Send size={12} className="opacity-70" />
+          <span>Kirim Salinan</span>
         </button>
       )}
     </div>,

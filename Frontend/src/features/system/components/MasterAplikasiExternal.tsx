@@ -6,6 +6,7 @@ import { useLabels } from '@/src/contexts/LabelContext';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
 import { openQafShareModal } from '@/src/components/shared/QafShareModal';
+import { shareCopyViaOs } from '@/src/utils/qafCopyShare';
 import { BaseDataTable } from '@/src/features/common/components/BaseDataTable';
 
 interface AplikasiItem {
@@ -1308,6 +1309,14 @@ const MasterAplikasiExternal = () => {
             itemId: Number(activeItem.id),
             title: activeItem.nama_aplikasi,
             url: activeItem.url,
+          });
+        }}
+        onSendCopy={() => {
+          setActiveBalloonId(null);
+          shareCopyViaOs({
+            title: activeItem.nama_aplikasi,
+            url: activeItem.url,
+            isFile: false,
           });
         }}
       />
