@@ -107,11 +107,94 @@ function SearchableDropdown({
     );
 }
 
+// Uncontrolled FastInput & FastTextarea: 0ms native typing (no React re-render or timer while typing), syncs on blur
+const FastInput = React.memo(({
+    value,
+    onValueChange,
+    ...props
+}: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value' | 'defaultValue'> & {
+    value: string | number;
+    onValueChange: (val: string) => void;
+}) => {
+    const inputRef = useRef<HTMLInputElement>(null);
+    const focusedRef = useRef(false);
+    const latestOnChangeRef = useRef(onValueChange);
+    latestOnChangeRef.current = onValueChange;
+
+    useEffect(() => {
+        const nextVal = String(value ?? '');
+        if (!focusedRef.current && inputRef.current && inputRef.current.value !== nextVal) {
+            inputRef.current.value = nextVal;
+        }
+    }, [value]);
+
+    return (
+        <input
+            ref={inputRef}
+            {...props}
+            defaultValue={String(value ?? '')}
+            onFocus={(e) => {
+                focusedRef.current = true;
+                props.onFocus?.(e);
+            }}
+            onBlur={(e) => {
+                focusedRef.current = false;
+                const nextVal = e.currentTarget.value;
+                if (nextVal !== String(value ?? '')) {
+                    latestOnChangeRef.current(nextVal);
+                }
+                props.onBlur?.(e);
+            }}
+        />
+    );
+});
+
+const FastTextarea = React.memo(({
+    value,
+    onValueChange,
+    ...props
+}: Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'value' | 'defaultValue'> & {
+    value: string;
+    onValueChange: (val: string) => void;
+}) => {
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const focusedRef = useRef(false);
+    const latestOnChangeRef = useRef(onValueChange);
+    latestOnChangeRef.current = onValueChange;
+
+    useEffect(() => {
+        const nextVal = String(value ?? '');
+        if (!focusedRef.current && textareaRef.current && textareaRef.current.value !== nextVal) {
+            textareaRef.current.value = nextVal;
+        }
+    }, [value]);
+
+    return (
+        <textarea
+            ref={textareaRef}
+            {...props}
+            defaultValue={String(value ?? '')}
+            onFocus={(e) => {
+                focusedRef.current = true;
+                props.onFocus?.(e);
+            }}
+            onBlur={(e) => {
+                focusedRef.current = false;
+                const nextVal = e.currentTarget.value;
+                if (nextVal !== String(value ?? '')) {
+                    latestOnChangeRef.current(nextVal);
+                }
+                props.onBlur?.(e);
+            }}
+        />
+    );
+});
+
 export default function PegawaiProfil() {
     const { user: authUser, updateUser, login } = useAuth();
     const userId = authUser?.id;
 
-    const [activeTab, setActiveTab] = useState('akun');
+    const [activeTab, setActiveTab] = useState('pribadi');
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -438,7 +521,6 @@ export default function PegawaiProfil() {
     };
 
     const tabs = [
-        { id: 'akun', label: 'Akun & Keamanan', icon: <Shield size={16} /> },
         { id: 'pribadi', label: 'Data Pribadi', icon: <User size={16} /> },
         { id: 'identitas', label: 'Identitas & Pajak', icon: <Contact2 size={16} /> },
         { id: 'kepegawaian', label: 'Data Kepegawaian', icon: <Building2 size={16} /> },
@@ -446,6 +528,7 @@ export default function PegawaiProfil() {
         { id: 'pendidikan', label: 'Riwayat Pendidikan', icon: <GraduationCap size={16} /> },
         { id: 'jabatan', label: 'Riwayat Jabatan', icon: <FileText size={16} /> },
         { id: 'esign', label: 'Tanda Tangan & Paraf', icon: <PenTool size={16} /> },
+        { id: 'akun', label: 'Akun & Keamanan', icon: <Shield size={16} /> },
     ];
 
     const [esignMode, setEsignMode] = useState<{ signature: 'draw' | 'upload', paraf: 'draw' | 'upload' }>({
@@ -550,9 +633,25 @@ export default function PegawaiProfil() {
 
             <div className="card-modern flex flex-col sm:flex-row shadow-[0_4px_24px_-8px_rgba(0,0,0,0.05)] border border-slate-100 min-h-[500px]">
 
-                {/* Sidebar Tabs */}
-                <div className="w-full sm:w-64 bg-slate-50/80 border-r border-slate-100 p-4 shrink-0">
-                    <div className="flex flex-col gap-1.5">
+                {/* Sidebar Tabs (Dropdown di Mobile, Vertical List di Desktop/Tablet) */}
+                <div className="w-full sm:w-64 bg-slate-50/80 border-b sm:border-b-0 sm:border-r border-slate-100 p-3 sm:p-4 shrink-0">
+                    <div className="sm:hidden">
+                        <label className="block text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 px-0.5">
+                            Bagian Profil
+                        </label>
+                        <select
+                            value={activeTab}
+                            onChange={(e) => setActiveTab(e.target.value)}
+                            className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-extrabold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 shadow-2xs cursor-pointer"
+                        >
+                            {tabs.map(tab => (
+                                <option key={tab.id} value={tab.id}>
+                                    {tab.label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className="hidden sm:flex flex-col gap-1.5">
                         {tabs.map(tab => (
                             <button
                                 key={tab.id}
@@ -570,7 +669,7 @@ export default function PegawaiProfil() {
                 </div>
 
                 {/* Content Area */}
-                <div className="flex-1 p-6 relative bg-white">
+                <div className="flex-1 p-4 sm:p-6 relative bg-white">
                     <div className="pb-16">
 
                         {/* TAB 0: AKUN & KEAMANAN */}
@@ -582,10 +681,10 @@ export default function PegawaiProfil() {
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div>
                                             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Username</label>
-                                            <input
+                                            <FastInput
                                                 type="text"
                                                 value={accountData.username}
-                                                onChange={e => setAccountData({ ...accountData, username: e.target.value })}
+                                                onValueChange={val => setAccountData(prev => ({ ...prev, username: val }))}
                                                 className="input-modern w-full"
                                             />
                                         </div>
@@ -605,10 +704,10 @@ export default function PegawaiProfil() {
                                         <div>
                                             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Password Baru</label>
                                             <div className="relative">
-                                                <input
+                                                <FastInput
                                                     type={showPassword ? 'text' : 'password'}
                                                     value={passwordForm.password}
-                                                    onChange={e => setPasswordForm({ ...passwordForm, password: e.target.value })}
+                                                    onValueChange={val => setPasswordForm(prev => ({ ...prev, password: val }))}
                                                     className="input-modern w-full pr-10"
                                                     placeholder="Minimal 4 karakter"
                                                 />
@@ -619,10 +718,10 @@ export default function PegawaiProfil() {
                                         </div>
                                         <div>
                                             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Konfirmasi Password</label>
-                                            <input
+                                            <FastInput
                                                 type={showPassword ? 'text' : 'password'}
                                                 value={passwordForm.confirm}
-                                                onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })}
+                                                onValueChange={val => setPasswordForm(prev => ({ ...prev, confirm: val }))}
                                                 className={`input-modern w-full ${passwordForm.confirm && passwordForm.password !== passwordForm.confirm ? 'border-red-400 focus:border-red-500' : ''}`}
                                                 placeholder="Ulangi password baru"
                                             />
@@ -652,15 +751,15 @@ export default function PegawaiProfil() {
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Gelar Depan</label>
-                                        <input type="text" value={accountData.gelar_depan} onChange={e => setAccountData({ ...accountData, gelar_depan: e.target.value })} className="input-modern w-full" placeholder="Contoh: Dr." />
+                                        <FastInput type="text" value={accountData.gelar_depan} onValueChange={val => setAccountData(prev => ({ ...prev, gelar_depan: val }))} className="input-modern w-full" placeholder="Contoh: Dr." />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Nama <span className="text-red-500">*</span></label>
-                                        <input type="text" value={accountData.nama} onChange={e => setAccountData({ ...accountData, nama: e.target.value })} className="input-modern w-full" placeholder="Nama Tanpa Gelar" required />
+                                        <FastInput type="text" value={accountData.nama} onValueChange={val => setAccountData(prev => ({ ...prev, nama: val }))} className="input-modern w-full" placeholder="Nama Tanpa Gelar" required />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Gelar Belakang</label>
-                                        <input type="text" value={accountData.gelar_belakang} onChange={e => setAccountData({ ...accountData, gelar_belakang: e.target.value })} className="input-modern w-full" placeholder="Contoh: S.Kom" />
+                                        <FastInput type="text" value={accountData.gelar_belakang} onValueChange={val => setAccountData(prev => ({ ...prev, gelar_belakang: val }))} className="input-modern w-full" placeholder="Contoh: S.Kom" />
                                     </div>
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -670,17 +769,17 @@ export default function PegawaiProfil() {
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Email</label>
-                                        <input type="email" value={accountData.email} onChange={e => setAccountData({ ...accountData, email: e.target.value })} className="input-modern w-full" placeholder="email@example.com" />
+                                        <FastInput type="email" value={accountData.email} onValueChange={val => setAccountData(prev => ({ ...prev, email: val }))} className="input-modern w-full" placeholder="email@example.com" />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">NIP (Nomor Induk Pegawai)</label>
-                                        <input type="text" name="nip" value={formData.nip} onChange={handleChange} className="input-modern w-full font-mono tracking-widest" placeholder="19xxxxxxxxxxxxxx" />
+                                        <FastInput type="text" name="nip" value={formData.nip} onValueChange={val => setFormData(prev => ({ ...prev, nip: val }))} className="input-modern w-full font-mono tracking-widest" placeholder="19xxxxxxxxxxxxxx" />
                                     </div>
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">No. HP</label>
-                                        <input type="text" value={accountData.no_hp} onChange={e => setAccountData({ ...accountData, no_hp: e.target.value })} className="input-modern w-full" placeholder="08xxxxxxxxxx" />
+                                        <FastInput type="text" value={accountData.no_hp} onValueChange={val => setAccountData(prev => ({ ...prev, no_hp: val }))} className="input-modern w-full" placeholder="08xxxxxxxxxx" />
                                     </div>
                                     <div>
                                         <label className={`block text-xs font-bold uppercase tracking-wider mb-1 ${canEditInstansi ? 'text-slate-500' : 'text-slate-400'}`}>Instansi</label>
@@ -705,11 +804,11 @@ export default function PegawaiProfil() {
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="relative">
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Tempat Lahir</label>
-                                        <input
+                                        <FastInput
                                             type="text"
                                             name="tempat_lahir"
                                             value={formData.tempat_lahir}
-                                            onChange={handleChange}
+                                            onValueChange={val => setFormData(prev => ({ ...prev, tempat_lahir: val }))}
                                             className="input-modern w-full"
                                             placeholder="Masukkan tempat lahir"
                                         />
@@ -811,7 +910,7 @@ export default function PegawaiProfil() {
                                 </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Detail Alamat (RT/RW, Jalan, No.)</label>
-                                    <textarea name="alamat_lengkap" value={formData.alamat_lengkap} onChange={handleChange} rows={3} className="input-modern w-full resize-none" placeholder="Masukkan detail alamat: Jl. ..., RT/RW ..., No. ..."></textarea>
+                                    <FastTextarea name="alamat_lengkap" value={formData.alamat_lengkap} onValueChange={val => setFormData(prev => ({ ...prev, alamat_lengkap: val }))} rows={3} className="input-modern w-full resize-none" placeholder="Masukkan detail alamat: Jl. ..., RT/RW ..., No. ..."></FastTextarea>
                                 </div>
                             </div>
                         )}
@@ -824,18 +923,18 @@ export default function PegawaiProfil() {
                                     {/* NIP moved to Data Pribadi */}
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">NPWP</label>
-                                        <input type="text" name="npwp" value={formData.npwp} onChange={handleChange} className="input-modern w-full font-mono tracking-widest" placeholder="00.000.000.0-000.000" />
+                                        <FastInput type="text" name="npwp" value={formData.npwp} onValueChange={val => setFormData(prev => ({ ...prev, npwp: val }))} className="input-modern w-full font-mono tracking-widest" placeholder="00.000.000.0-000.000" />
                                     </div>
                                 </div>
                                 <h3 className="text-lg font-black text-slate-800 border-b border-slate-100 pb-2 mb-4 mt-4">Pajak & Asuransi Sosial</h3>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">No BPJS Kesehatan</label>
-                                        <input type="text" name="no_bpjs_kesehatan" value={formData.no_bpjs_kesehatan} onChange={handleChange} className="input-modern w-full font-mono" />
+                                        <FastInput type="text" name="no_bpjs_kesehatan" value={formData.no_bpjs_kesehatan} onValueChange={val => setFormData(prev => ({ ...prev, no_bpjs_kesehatan: val }))} className="input-modern w-full font-mono" />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">No BPJS Ketenagakerjaan</label>
-                                        <input type="text" name="no_bpjs_ketenagakerjaan" value={formData.no_bpjs_ketenagakerjaan} onChange={handleChange} className="input-modern w-full font-mono" />
+                                        <FastInput type="text" name="no_bpjs_ketenagakerjaan" value={formData.no_bpjs_ketenagakerjaan} onValueChange={val => setFormData(prev => ({ ...prev, no_bpjs_ketenagakerjaan: val }))} className="input-modern w-full font-mono" />
                                     </div>
                                 </div>
                             </div>
@@ -883,11 +982,11 @@ export default function PegawaiProfil() {
 
                                 <div className="pt-4 border-t border-slate-50">
                                     <label className={`block text-xs font-bold uppercase tracking-wider mb-1 ${canEditKepegawaian ? 'text-slate-500' : 'text-slate-400'}`}>Pangkat / Golongan {!canEditKepegawaian && <span className="text-[10px] italic normal-case text-red-400 font-normal opacity-70">(Locked)</span>}</label>
-                                    <input
+                                    <FastInput
                                         type="text"
                                         name="pangkat_golongan_id"
                                         value={formData.pangkat_golongan_id}
-                                        onChange={handleChange}
+                                        onValueChange={val => setFormData(prev => ({ ...prev, pangkat_golongan_id: val }))}
                                         disabled={!canEditKepegawaian}
                                         className={`input-modern w-full ${!canEditKepegawaian ? 'bg-slate-50 text-slate-400 cursor-not-allowed opacity-80' : ''}`}
                                         placeholder="Contoh: Penata Muda (III/a)"
@@ -896,11 +995,11 @@ export default function PegawaiProfil() {
                                 <div className="grid grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Masa Kerja (Tahun)</label>
-                                        <input type="number" name="masa_kerja_tahun" value={formData.masa_kerja_tahun} onChange={handleChange} className="input-modern w-full" placeholder="0" />
+                                        <FastInput type="number" name="masa_kerja_tahun" value={formData.masa_kerja_tahun} onValueChange={val => setFormData(prev => ({ ...prev, masa_kerja_tahun: val }))} className="input-modern w-full" placeholder="0" />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Masa Kerja (Bulan)</label>
-                                        <input type="number" name="masa_kerja_bulan" value={formData.masa_kerja_bulan} onChange={handleChange} className="input-modern w-full" placeholder="0" />
+                                        <FastInput type="number" name="masa_kerja_bulan" value={formData.masa_kerja_bulan} onValueChange={val => setFormData(prev => ({ ...prev, masa_kerja_bulan: val }))} className="input-modern w-full" placeholder="0" />
                                     </div>
                                 </div>
                             </div>

@@ -1333,9 +1333,23 @@ const MonthlyTableContent = React.memo(({
     onSelectPegawaiDetail,
     currentUserProfilId,
     currentUserName,
-    mobileStaffId,
-    setMobileStaffId
+    mobileStaffId: initialMobileStaffId,
+    onMobileStaffChange,
 }: any) => {
+    const [mobileStaffId, setMobileStaffId] = useState<number | null>(initialMobileStaffId ?? null);
+    const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 767px)');
+        const onChange = (e: MediaQueryListEvent) => setIsMobileView(e.matches);
+        setIsMobileView(mq.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, []);
+
     const [mobileSelectedDay, setMobileSelectedDay] = useState<number>(() =>
         month === tMonth && year === tYear ? tDay : 1
     );
@@ -1357,6 +1371,14 @@ const MonthlyTableContent = React.memo(({
     }, [filteredData, mobileStaffId, isSelfStaff]);
 
     const firstDayOffset = useMemo(() => new Date(year, month - 1, 1).getDay(), [year, month]);
+
+    const staffDropdownOptions = useMemo(() => (
+        (filteredData || []).map((p: any) => ({
+            id: p.profil_id,
+            label: `${p.nama_lengkap}${isSelfStaff(p) ? ' (Saya)' : ''}`,
+            jabatan: p.jabatan || ''
+        }))
+    ), [filteredData, isSelfStaff]);
 
     return (
         <div className="space-y-1.5">
@@ -1414,8 +1436,9 @@ const MonthlyTableContent = React.memo(({
                 </div>
             </div>
 
-            {/* Mobile View (< md): Desain B - Kalender Pegawai */}
-            <div className="md:hidden space-y-2.5">
+            {isMobileView ? (
+            /* Mobile View (< md): Desain B - Kalender Pegawai */
+            <div className="space-y-2.5">
                 {!activeMobileStaff ? (
                     <div className="p-8 text-center text-xs text-slate-400 font-bold bg-white rounded-2xl border border-slate-100">
                         Tidak ada data pegawai ditemukan.
@@ -1429,17 +1452,17 @@ const MonthlyTableContent = React.memo(({
                             </label>
                             <SearchableSelect
                                 label="Pilih Pegawai"
-                                options={filteredData.map((p: any) => ({
-                                    id: p.profil_id,
-                                    label: `${p.nama_lengkap}${isSelfStaff(p) ? ' (Saya)' : ''}`,
-                                    jabatan: p.jabatan || ''
-                                }))}
+                                options={staffDropdownOptions}
                                 keyField="id"
                                 displayField="label"
                                 secondaryField="jabatan"
                                 value={activeMobileStaff.profil_id}
                                 onChange={(val) => {
-                                    if (val) setMobileStaffId(Number(val));
+                                    if (val) {
+                                        const nextId = Number(val);
+                                        setMobileStaffId(nextId);
+                                        onMobileStaffChange?.(nextId);
+                                    }
                                 }}
                                 className="w-full text-xs font-extrabold [&>div]:!bg-slate-50 [&>div]:!border-slate-200 [&>div]:!rounded-xl [&>div]:!min-h-[38px]"
                             />
@@ -1597,9 +1620,9 @@ const MonthlyTableContent = React.memo(({
                     </>
                 )}
             </div>
-
-            {/* Desktop Matrix Table (>= md) */}
-            <div className="hidden md:block space-y-1.5">
+            ) : (
+            /* Desktop Matrix Table (>= md) */
+            <div className="space-y-1.5">
             <div
                 ref={monthlyHeaderRef}
                 className="overflow-hidden sticky z-[450] bg-[#f8fafc] transition-all duration-300 shadow-sm"
@@ -1741,6 +1764,7 @@ const MonthlyTableContent = React.memo(({
                 </table>
             </div>
             </div>
+            )}
         </div>
     );
 });
@@ -1763,7 +1787,10 @@ export default function KegiatanPerOrang({
     }, []);
 
     const [isSummaryExpanded, setIsSummaryExpanded] = useState(false);
-    const [mobileStaffId, setMobileStaffId] = useState<number | null>(initialProfilId || null);
+    const mobileStaffIdRef = useRef<number | null>(initialProfilId || null);
+    const handleMobileStaffChange = useCallback((id: number) => {
+        mobileStaffIdRef.current = id;
+    }, []);
     const { user } = useAuth();
     
     const isDeletableUser = (() => {
@@ -2985,8 +3012,8 @@ export default function KegiatanPerOrang({
                 dayNamesShort={dayNamesShort}
                 currentUserProfilId={user?.profil_pegawai_id}
                 currentUserName={user?.nama_lengkap}
-                mobileStaffId={mobileStaffId}
-                setMobileStaffId={setMobileStaffId}
+                mobileStaffId={mobileStaffIdRef.current}
+                onMobileStaffChange={handleMobileStaffChange}
                 isSummaryExpanded={isSummaryExpanded}
                 setIsSummaryExpanded={setIsSummaryExpanded}
                 activeCell={activeCell}

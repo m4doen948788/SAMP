@@ -333,12 +333,12 @@ export default function ApprovalInboxModal({ isOpen, onClose }: ApprovalInboxMod
 
     const modalContent = (
         <div 
-            className="fixed inset-0 z-[100100] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm"
+            className="fixed inset-0 z-[100100] flex items-center justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-sm"
             onClick={(e) => {
                 if (e.target === e.currentTarget) onClose();
             }}
         >
-            <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden" onClick={(e) => e.stopPropagation()}>
                 {/* Header */}
                 <div className="flex items-center justify-between p-5 border-b border-slate-100 shrink-0 bg-white">
                     <div>
@@ -353,7 +353,7 @@ export default function ApprovalInboxModal({ isOpen, onClose }: ApprovalInboxMod
                 <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
                     
                     {/* Left Sidebar - Item List */}
-                    <div className={`w-full md:w-80 border-r border-slate-100 flex flex-col bg-slate-50/30 shrink-0 overflow-y-auto ${activeItem ? 'hidden md:flex' : 'flex'}`}>
+                    <div className={`w-full md:w-80 border-b md:border-b-0 md:border-r border-slate-100 flex-1 md:flex-none md:shrink-0 min-h-0 flex-col bg-slate-50/30 overflow-y-auto ${activeItem ? 'hidden md:flex' : 'flex'}`}>
                         <InboxSidebar 
                             loading={loading}
                             unsubmittedSkps={unsubmittedSkps}

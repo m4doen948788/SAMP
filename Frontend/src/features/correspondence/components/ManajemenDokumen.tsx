@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { QafPopover } from '@/src/components/shared/QafPopover';
@@ -36,7 +37,9 @@ import {
     Lock,
     Copy,
     Link,
-    Zap
+    Zap,
+    Tag,
+    Layers
 } from 'lucide-react';
 import { DocumentViewerModal } from '@/src/components/modals/DocumentViewerModal';
 import { SuratRegistrationModal } from '@/src/components/modals/SuratRegistrationModal';
@@ -50,6 +53,88 @@ interface EditHistory {
     created_at: string;
     user_nama: string;
 }
+
+const DocMetaBadgeButton = React.memo(({ kind, items }: { kind: 'tag' | 'urusan'; items: string[] }) => {
+    const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+    const btnRef = useRef<HTMLButtonElement>(null);
+
+    useEffect(() => {
+        if (!pos) return;
+        const close = (e: Event) => {
+            if (btnRef.current && btnRef.current.contains(e.target as Node)) return;
+            setPos(null);
+        };
+        const closeScroll = () => setPos(null);
+        document.addEventListener('pointerdown', close);
+        window.addEventListener('scroll', closeScroll, true);
+        return () => {
+            document.removeEventListener('pointerdown', close);
+            window.removeEventListener('scroll', closeScroll, true);
+        };
+    }, [pos]);
+
+    if (items.length === 0) return null;
+    const isTag = kind === 'tag';
+    const label = isTag ? `Tagging Tematik (${items.length})` : `Bidang Urusan (${items.length})`;
+
+    const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (pos) {
+            setPos(null);
+            return;
+        }
+        const rect = e.currentTarget.getBoundingClientRect();
+        const maxLeft = typeof window !== 'undefined' ? window.innerWidth - 230 : rect.left;
+        setPos({
+            top: Math.max(12, rect.top - 8),
+            left: Math.max(12, Math.min(rect.left, maxLeft))
+        });
+    };
+
+    return (
+        <>
+            <button
+                ref={btnRef}
+                type="button"
+                onClick={handleToggle}
+                onTouchStart={(e) => e.stopPropagation()}
+                title={`${label}:\n${items.join(', ')}`}
+                className={`relative inline-flex items-center justify-center p-1 rounded-lg border shadow-2xs transition-colors cursor-pointer shrink-0 ${
+                    isTag
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100'
+                        : 'bg-blue-50 text-blue-700 border-blue-200/80 hover:bg-blue-100'
+                }`}
+            >
+                {isTag ? (
+                    <Tag size={12} className="text-emerald-700" strokeWidth={2.2} />
+                ) : (
+                    <Layers size={12} className="text-blue-700" strokeWidth={2.2} />
+                )}
+                <span
+                    className={`absolute -top-1.5 -right-1.5 min-w-[14px] h-[14px] px-1 rounded-full text-white text-[8px] font-black flex items-center justify-center shadow-xs leading-none ${
+                        isTag ? 'bg-emerald-600' : 'bg-blue-600'
+                    }`}
+                >
+                    {items.length}
+                </span>
+            </button>
+            {pos && typeof document !== 'undefined' && createPortal(
+                <div
+                    className="fixed z-[10050] max-w-[240px] -translate-y-full bg-white text-slate-700 rounded-xl shadow-lg px-3 py-2 text-[11px] pointer-events-none border border-slate-200/90"
+                    style={{ top: pos.top, left: pos.left }}
+                >
+                    <div className={`text-[9px] font-black uppercase tracking-wider mb-0.5 ${isTag ? 'text-emerald-600' : 'text-blue-600'}`}>
+                        {label}
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-700 leading-snug break-words">
+                        {items.join(', ')}
+                    </div>
+                </div>,
+                document.body
+            )}
+        </>
+    );
+});
 
 interface DokumenItem {
     id: number;
@@ -890,29 +975,16 @@ export default function ManajemenDokumen() {
     };
 
 
-    const renderTematikCapsules = (namesString: string | null) => {
-        if (!namesString) return null;
-        const names = namesString.split(',').filter(Boolean);
-        const limit = 2;
-        const displayNames = names.slice(0, limit);
-        const more = names.length - limit;
+    const renderDocMetaIcons = (doc: DokumenItem) => {
+        const tagNames = (doc.tematik_names || '').split(',').map(s => s.trim()).filter(Boolean);
+        const urusanNames = ((doc as any).bidang_urusan_nama || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+        if (tagNames.length === 0 && urusanNames.length === 0) return null;
 
         return (
-            <div className="flex flex-wrap gap-1 mt-1">
-                {displayNames.map((name, i) => (
-                    <span 
-                        key={i} 
-                        className="px-1.5 py-0.5 bg-blue-50 text-blue-600 rounded text-[8px] font-black uppercase tracking-tight border border-blue-100"
-                    >
-                        {name}
-                    </span>
-                ))}
-                {more > 0 && (
-                    <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[8px] font-black uppercase tracking-tight border border-slate-200">
-                        +{more} lainnya
-                    </span>
-                )}
-            </div>
+            <>
+                {tagNames.length > 0 && <DocMetaBadgeButton kind="tag" items={tagNames} />}
+                {urusanNames.length > 0 && <DocMetaBadgeButton kind="urusan" items={urusanNames} />}
+            </>
         );
     };
     const filteredList = dokumenList.filter(doc => {
@@ -1022,31 +1094,31 @@ export default function ManajemenDokumen() {
     };
 
     return (
-        <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 pb-10 space-y-6">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="max-w-full mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-10 space-y-4 sm:space-y-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4">
                 <div>
-                    <h2 className="text-2xl font-black text-slate-800 tracking-tight">
+                    <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
                         {viewMode === 'active' ? 'Manajemen Dokumen' : 'Tempat Sampah Dokumen'}
                     </h2>
-                    <p className="text-slate-500 text-sm">
+                    <p className="text-slate-500 text-xs sm:text-sm">
                         {viewMode === 'active' 
                             ? 'Pusat unggah dan kelola file dokumen pendukung (PDF & Gambar).' 
                             : 'Daftar dokumen yang dihapus. File akan dihapus permanen otomatis setelah 30 hari.'
                         }
                     </p>
                 </div>
-                <div className="flex items-center gap-3">
-                    <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
+                <div className="flex items-center justify-between md:justify-end gap-2 sm:gap-3 w-full md:w-auto flex-wrap">
+                    <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0">
                         <button 
                             onClick={() => setViewMode('active')}
-                            className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${viewMode === 'active' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                            className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 ${viewMode === 'active' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                         >
                             <Database size={14} />
                             Aktif
                         </button>
                         <button 
                             onClick={() => setViewMode('trash')}
-                            className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${viewMode === 'trash' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                            className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 sm:gap-2 ${viewMode === 'trash' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                         >
                             <Trash2 size={14} />
                             Sampah
@@ -1056,7 +1128,7 @@ export default function ManajemenDokumen() {
                     {viewMode === 'active' && (
                         <button 
                             onClick={() => setIsUploadModalOpen(true)}
-                            className="bg-ppm-blue text-white px-5 py-2.5 rounded-2xl text-xs font-black shadow-lg shadow-blue-200 hover:scale-105 active:scale-95 transition-all flex items-center gap-2"
+                            className="bg-ppm-blue text-white px-4 sm:px-5 py-2.5 rounded-2xl text-xs font-black shadow-lg shadow-blue-200 hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 shrink-0"
                         >
                             <Upload size={16} />
                             Unggah Dokumen
@@ -1067,10 +1139,10 @@ export default function ManajemenDokumen() {
                         <button 
                              onClick={handleEmptyTrash}
                              disabled={isEmptyingTrash || loading}
-                             className="bg-white border border-rose-100 text-rose-600 px-4 py-2 rounded-xl text-xs font-black shadow-sm hover:shadow-md hover:bg-rose-50 transition-all flex items-center gap-2 disabled:opacity-50"
+                             className="bg-white border border-rose-100 text-rose-600 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-black shadow-sm hover:shadow-md hover:bg-rose-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shrink-0"
                         >
                             {isEmptyingTrash ? <Loader2 size={14} className="animate-spin" /> : <Trash size={14} />}
-                            Kosongkan Tempat Sampah
+                            Kosongkan Sampah
                         </button>
                     )}
                 </div>
@@ -1095,46 +1167,46 @@ export default function ManajemenDokumen() {
                 <div className="flex-1 min-w-0 space-y-4">
                     <div className="card-modern bg-white border border-slate-100 shadow-xl shadow-slate-200/40 !overflow-visible">
                         {/* Tab Berkas vs Surat-Surat */}
-                        <div className="flex border-b border-slate-100 px-4 pt-3 bg-slate-50/50">
+                        <div className="flex overflow-x-auto no-scrollbar border-b border-slate-100 px-2 sm:px-4 pt-2 sm:pt-3 bg-slate-50/50">
                             <button
                                 onClick={() => setActiveLibTab('berkas')}
-                                className={`px-4 py-2 text-xs font-black uppercase tracking-widest border-b-2 transition-all flex items-center gap-2 select-none ${
+                                className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-4 py-2 text-[10px] sm:text-xs font-extrabold uppercase tracking-normal sm:tracking-widest border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 select-none whitespace-nowrap ${
                                     activeLibTab === 'berkas'
-                                    ? 'border-blue-600 text-blue-600 font-bold'
+                                    ? 'border-blue-600 text-blue-600'
                                     : 'border-transparent text-slate-400 hover:text-slate-600'
                                 }`}
                             >
-                                <FileText size={14} />
-                                Berkas / Dokumen
+                                <FileText size={13} className="shrink-0" />
+                                Berkas
                             </button>
                             <button
                                 onClick={() => setActiveLibTab('surat')}
-                                className={`px-4 py-2 text-xs font-black uppercase tracking-widest border-b-2 transition-all flex items-center gap-2 select-none ${
+                                className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-4 py-2 text-[10px] sm:text-xs font-extrabold uppercase tracking-normal sm:tracking-widest border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 select-none whitespace-nowrap ${
                                     activeLibTab === 'surat'
-                                    ? 'border-blue-600 text-blue-600 font-bold'
+                                    ? 'border-blue-600 text-blue-600'
                                     : 'border-transparent text-slate-400 hover:text-slate-600'
                                 }`}
                             >
-                                <Clock size={14} />
+                                <Clock size={13} className="shrink-0" />
                                 Surat-Surat
                             </button>
                             <button
                                 onClick={() => setActiveLibTab('my-uploads')}
-                                className={`px-4 py-2 text-xs font-black uppercase tracking-widest border-b-2 transition-all flex items-center gap-2 select-none ${
+                                className={`flex-1 sm:flex-none justify-center px-2.5 sm:px-4 py-2 text-[10px] sm:text-xs font-extrabold uppercase tracking-normal sm:tracking-widest border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 select-none whitespace-nowrap ${
                                     activeLibTab === 'my-uploads'
-                                    ? 'border-blue-600 text-blue-600 font-bold'
+                                    ? 'border-blue-600 text-blue-600'
                                     : 'border-transparent text-slate-400 hover:text-slate-600'
                                 }`}
                             >
-                                <Upload size={14} />
+                                <Upload size={13} className="shrink-0" />
                                 Unggahan Saya
                             </button>
                         </div>
                         {/* Filters */}
                         {/* Filters & Pagination Meta */}
-                        <div className="px-4 py-2.5 border-b border-slate-50 bg-slate-50/30">
-                            <div className="flex flex-col xl:flex-row gap-4 items-center justify-between">
-                                <div className="flex items-center justify-between w-full xl:w-auto gap-4 pr-0 xl:pr-4 border-r-0 xl:border-r border-slate-200">
+                        <div className="px-3 sm:px-4 py-2.5 border-b border-slate-50 bg-slate-50/30">
+                            <div className="flex flex-col xl:flex-row gap-2.5 xl:gap-4 items-center justify-between">
+                                <div className="flex items-center justify-between w-full xl:w-auto gap-3 pr-0 xl:pr-4 border-r-0 xl:border-r border-slate-200">
                                     <div className="flex items-center gap-2">
                                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Tampilkan</span>
                                         <select
@@ -1154,8 +1226,8 @@ export default function ManajemenDokumen() {
                                     </div>
                                 </div>
 
-                                <div className="flex flex-col md:flex-row gap-3 w-full xl:w-auto">
-                                    <div className="md:w-44">
+                                <div className="grid grid-cols-2 md:flex md:flex-row gap-2 sm:gap-3 w-full xl:w-auto">
+                                    <div className="min-w-0 md:w-44">
                                         <SearchableSelect 
                                             options={jenisList
                                                 .filter(j => {
@@ -1174,7 +1246,7 @@ export default function ManajemenDokumen() {
                                             showReset={true}
                                         />
                                     </div>
-                                    <div className="md:w-44">
+                                    <div className="min-w-0 md:w-44">
                                         <SearchableSelect 
                                             options={tematikList.map(t => ({ id: t.nama, label: t.nama }))}
                                             displayField="label"
@@ -1186,7 +1258,7 @@ export default function ManajemenDokumen() {
                                             showReset={true}
                                         />
                                     </div>
-                                    <div className="relative flex-1 md:w-64">
+                                    <div className="relative col-span-2 md:flex-1 md:w-64">
                                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                                         <input 
                                             type="text" 
@@ -1249,28 +1321,25 @@ export default function ManajemenDokumen() {
                                                             )}
                                                             <div className="shrink-0 mt-0.5">{getFileIcon(doc.nama_file)}</div>
                                                             <div className="min-w-0 flex-1">
-                                                                <div className="text-xs font-black text-slate-800 break-words leading-snug">
+                                                                <div className="text-[13px] font-bold text-slate-800 break-words leading-snug">
                                                                     {doc.nama_file}
                                                                 </div>
-                                                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                                                    <span className="text-[10px] font-bold text-slate-400">{formatSize(doc.ukuran)}</span>
-                                                                    {doc.jenis_dokumen_nama && (
-                                                                        <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-black uppercase border border-slate-200">
-                                                                            {doc.jenis_dokumen_nama}
-                                                                        </span>
-                                                                    )}
-                                                                    {doc.bidang_urusan_nama && (
-                                                                        <span className="px-1.5 py-0.5 bg-ppm-blue/10 text-ppm-blue rounded text-[9px] font-black uppercase border border-ppm-blue/20">
-                                                                            {doc.bidang_urusan_nama}
-                                                                        </span>
-                                                                    )}
-                                                                    {isQA && (
-                                                                        <span className="px-1.5 py-0.5 bg-amber-50 text-amber-600 rounded text-[9px] font-black border border-amber-200">
-                                                                            ⚡ QA
-                                                                        </span>
-                                                                    )}
+                                                                <div className="flex items-center justify-between gap-2 mt-1.5">
+                                                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                                        {doc.jenis_dokumen_nama && (
+                                                                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[10px] font-bold uppercase border border-slate-200 truncate max-w-[140px]">
+                                                                                {doc.jenis_dokumen_nama}
+                                                                            </span>
+                                                                        )}
+                                                                        {renderDocMetaIcons(doc)}
+                                                                        {isQA && (
+                                                                            <span className="px-1.5 py-0.5 bg-amber-50 text-amber-600 rounded-md text-[10px] font-bold border border-amber-200 shrink-0">
+                                                                                ⚡ QA
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">{formatSize(doc.ukuran)}</span>
                                                                 </div>
-                                                                {renderTematikCapsules(doc.tematik_names)}
                                                             </div>
                                                         </div>
                                                         <button
@@ -1369,9 +1438,8 @@ export default function ManajemenDokumen() {
                                                 </th>
                                             )}
                                             <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest w-[5%] text-center">#</th>
-                                            <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest w-[45%]">Informasi Dokumen</th>
-                                            <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest hidden md:table-cell w-[15%]">Jenis Dokumen</th>
-                                            <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest hidden md:table-cell w-[15%]">Bidang Urusan</th>
+                                            <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest w-[55%]">Informasi Dokumen</th>
+                                            <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest hidden md:table-cell w-[20%]">Jenis Dokumen</th>
                                             <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest hidden lg:table-cell w-[10%] text-center">Detail File</th>
                                             <th className="px-3 py-2 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center w-[10%]">Aksi</th>
                                         </tr>
@@ -1405,7 +1473,7 @@ export default function ManajemenDokumen() {
                                                         </td>
                                                     )}
                                                     <td className="px-3 py-2 text-center">
-                                                        <span className="text-[9px] font-bold text-slate-300 tabular-nums">{globalIdx}</span>
+                                                        <span className="text-[10px] font-bold text-slate-300 tabular-nums">{globalIdx}</span>
                                                     </td>
                                                     <td
                                                         className="px-3 py-2 max-w-0 select-none sm:select-text"
@@ -1523,26 +1591,19 @@ export default function ManajemenDokumen() {
                                                                      )}
                                                                  </div>
                                                                  </div>
-                                                            <div className="text-[9px] font-bold text-slate-400 mt-0.5">
+                                                            <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
                                                                 {formatSize(doc.ukuran)}
                                                             </div>
-                                                            {renderTematikCapsules(doc.tematik_names)}
                                                         </div>
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2 hidden md:table-cell">
-                                                    <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-black uppercase tracking-tight border border-slate-200">
-                                                        {doc.jenis_dokumen_nama}
-                                                    </span>
-                                                </td>
-                                                <td className="px-3 py-2 hidden md:table-cell">
-                                                    {doc.bidang_urusan_nama ? (
-                                                        <span className="px-2 py-0.5 bg-ppm-blue/10 text-ppm-blue rounded text-[9px] font-black uppercase tracking-tight border border-ppm-blue/20 block max-w-[120px] truncate" title={doc.bidang_urusan_nama}>
-                                                            {doc.bidang_urusan_nama}
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[10px] font-bold uppercase tracking-tight border border-slate-200 whitespace-nowrap">
+                                                            {doc.jenis_dokumen_nama}
                                                         </span>
-                                                    ) : (
-                                                        <span className="text-[9px] text-slate-400 font-bold italic">-</span>
-                                                    )}
+                                                        {renderDocMetaIcons(doc)}
+                                                    </div>
                                                 </td>
                                                 <td className="px-3 py-2 hidden lg:table-cell">
                                                     <div className="flex items-center justify-center">

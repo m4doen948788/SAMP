@@ -530,30 +530,29 @@ export default function SuratMaker({ onNavigate }: SuratMakerProps) {
 
     return (
         <>
-            <div className="flex flex-col h-screen -m-6 bg-slate-50 overflow-hidden">
+            <div className="flex flex-col -mx-4 -mt-2.5 lg:-mx-6 lg:-mt-3.5 lg:-mb-6 lg:h-[calc(100vh-64px)] bg-slate-50 lg:overflow-hidden">
             {/* Toolbar Top */}
-            <div className="bg-white border-b border-slate-200 px-4 md:px-6 py-2 md:py-1.5 flex items-center justify-between z-20 shadow-sm flex-wrap gap-y-2">
-                <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 bg-ppm-slate rounded-lg flex items-center justify-center text-white shadow-lg shadow-ppm-slate/20">
+            <div className="bg-white border-b border-slate-200 px-3 sm:px-4 md:px-6 py-2.5 md:py-1.5 flex items-center justify-between z-20 shadow-sm flex-wrap gap-2">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                    <div className="w-8 h-8 bg-ppm-slate rounded-lg flex items-center justify-center text-white shadow-lg shadow-ppm-slate/20 shrink-0">
                         <FileText size={18} />
                     </div>
-                    <div>
-                        <h1 className="text-sm font-black text-slate-800 leading-tight tracking-tight uppercase">Dashboard [Singkatan Instansi]</h1>
-                        <p className="text-[8px] font-bold text-slate-400 uppercase tracking-widest">Sistem Manajemen Surat & Dokumen Elektronik</p>
+                    <div className="min-w-0">
+                        <h1 className="text-xs sm:text-sm font-black text-slate-800 leading-tight tracking-tight uppercase truncate">Dashboard [Singkatan Instansi]</h1>
+                        <p className="text-[8px] font-bold text-slate-400 uppercase tracking-widest truncate">Sistem Manajemen Surat & Dokumen Elektronik</p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                     <button 
                         onClick={() => setShowPreview(!showPreview)}
                         className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${showPreview ? 'bg-ppm-blue/10 text-ppm-blue' : 'bg-slate-100 text-slate-500'}`}
                     >
                         {showPreview ? <><Eye size={13} /> Preview Aktif</> : <><Search size={13} /> Lihat Preview</>}
                     </button>
-                    <div className="h-6 w-px bg-slate-200"></div>
                     {isStructuredMode && (
                         <>
-                            <div className="h-6 w-px bg-slate-200"></div>
+                            <div className="h-5 w-px bg-slate-200 hidden sm:block"></div>
                             <button 
                                 onClick={handleSubmitDraft}
                                 disabled={isGenerating || (!structuredData.approvers.ketua_tim && !structuredData.approvers.kepala_bidang && !structuredData.approvers.sekretaris && !structuredData.approvers.kepala_badan)}
@@ -567,12 +566,12 @@ export default function SuratMaker({ onNavigate }: SuratMakerProps) {
                 </div>
             </div>
 
-            <div className="flex-1 flex overflow-hidden relative">
+            <div className="flex-1 flex lg:overflow-hidden relative">
                 {/* Editor Section */}
-                <div className={`flex-1 overflow-y-auto p-4 md:p-8 scrollbar-thin transition-all duration-500 ${showPreview ? 'hidden lg:block lg:max-w-[40%]' : 'block max-w-4xl mx-auto w-full'}`}>
-                    <div className="space-y-6 md:space-y-8 pb-20">
+                <div className={`flex-1 lg:overflow-y-auto p-3 sm:p-4 md:p-8 scrollbar-thin transition-all duration-500 ${showPreview ? 'hidden lg:block lg:max-w-[40%]' : 'block max-w-4xl mx-auto w-full'}`}>
+                    <div className="space-y-4 sm:space-y-6 md:space-y-8 pb-8 lg:pb-20">
                         {/* Meta Form */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-white p-8 rounded-[32px] shadow-xl shadow-slate-200/50 border border-slate-100">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 bg-white p-4 sm:p-6 md:p-8 rounded-2xl sm:rounded-[32px] shadow-xl shadow-slate-200/50 border border-slate-100">
                             <div className="md:col-span-2 flex items-center justify-between gap-3 mb-2">
                                 <div className="flex items-center gap-3">
                                     <div className="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center text-slate-500">

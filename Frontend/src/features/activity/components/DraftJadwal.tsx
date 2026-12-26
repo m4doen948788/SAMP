@@ -341,6 +341,303 @@ const checkUserCanUnlockDraft = (draft: DraftItem | null, currentUser: any): boo
     return false;
 };
 
+// Isolated Mobile Logbook Card View (React.memo) so dropdown open/search/select never re-renders 8,700+ lines of DraftJadwal
+const MobileLogbookCardView = React.memo(({
+    pegawaiList,
+    daysArray,
+    effectiveRekapTahun,
+    effectiveRekapBulan,
+    bulanName,
+    holidays,
+    myPegawaiId,
+    myUserId,
+}: {
+    pegawaiList: any[];
+    daysArray: number[];
+    effectiveRekapTahun: number;
+    effectiveRekapBulan: number;
+    bulanName: string;
+    holidays: any[];
+    myPegawaiId: number;
+    myUserId: number;
+}) => {
+    const [selectedPegawaiId, setSelectedPegawaiId] = useState<string>('');
+    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+    const [search, setSearch] = useState('');
+    const [expandedDay, setExpandedDay] = useState<{ pegawaiId: number; dayNum: number } | null>(null);
+    const dropdownRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!isDropdownOpen) return;
+        const handleOutside = (e: MouseEvent) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+                setIsDropdownOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        return () => document.removeEventListener('mousedown', handleOutside);
+    }, [isDropdownOpen]);
+
+    // Pre-compute red days (weekend / holiday) once per month instead of inside every employee cell
+    const redDaySet = useMemo(() => {
+        const set = new Set<number>();
+        const holidayDays = new Set<number>();
+        holidays.forEach((h: any) => {
+            if (!h.tanggal) return;
+            const parts = String(h.tanggal).split('T')[0].split('-');
+            if (parts.length === 3) {
+                if (Number(parts[0]) === effectiveRekapTahun && Number(parts[1]) === effectiveRekapBulan) {
+                    holidayDays.add(Number(parts[2]));
+                }
+            } else {
+                const hDate = new Date(h.tanggal);
+                if (hDate.getFullYear() === effectiveRekapTahun && (hDate.getMonth() + 1) === effectiveRekapBulan) {
+                    holidayDays.add(hDate.getDate());
+                }
+            }
+        });
+        daysArray.forEach(dayNum => {
+            const dOfWeek = new Date(effectiveRekapTahun, effectiveRekapBulan - 1, dayNum).getDay();
+            if (dOfWeek === 0 || dOfWeek === 6 || holidayDays.has(dayNum)) {
+                set.add(dayNum);
+            }
+        });
+        return set;
+    }, [daysArray, holidays, effectiveRekapTahun, effectiveRekapBulan]);
+
+    const selfPeg = useMemo(() => pegawaiList.find(p =>
+        (myPegawaiId && Number(p.id) === myPegawaiId) ||
+        (myUserId && Number(p.user_id) === myUserId)
+    ), [pegawaiList, myPegawaiId, myUserId]);
+
+    const activePegId = useMemo(() => {
+        if (selectedPegawaiId === 'ALL') return 'ALL';
+        if (selectedPegawaiId && pegawaiList.some(p => String(p.id) === selectedPegawaiId)) {
+            return selectedPegawaiId;
+        }
+        return String(selfPeg?.id || pegawaiList[0]?.id || 'ALL');
+    }, [selectedPegawaiId, pegawaiList, selfPeg]);
+
+    const activePegObj = useMemo(() => pegawaiList.find(p => String(p.id) === activePegId), [pegawaiList, activePegId]);
+
+    const displayedPegawaiList = useMemo(() => (
+        activePegId === 'ALL' ? pegawaiList : pegawaiList.filter(p => String(p.id) === activePegId)
+    ), [activePegId, pegawaiList]);
+
+    const dropdownPegList = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return pegawaiList;
+        return pegawaiList.filter(p =>
+            `${p.nama_lengkap || ''} ${p.nip || ''} ${p.bidang_singkatan || ''}`.toLowerCase().includes(q)
+        );
+    }, [pegawaiList, search]);
+
+    return (
+        <div className="space-y-2.5">
+            <div ref={dropdownRef} className="relative w-full bg-slate-50/90 p-2 rounded-xl border border-slate-200/80">
+                <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                        Pilih Pegawai:
+                    </label>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsDropdownOpen(prev => !prev);
+                            setSearch('');
+                        }}
+                        className="w-full flex items-center justify-between gap-2 bg-white border border-slate-200 text-slate-800 text-xs font-bold rounded-xl px-3 py-2 text-left hover:border-ppm-blue/50 focus:outline-none focus:ring-2 focus:ring-ppm-blue/20"
+                    >
+                        <span className="truncate flex-1 min-w-0">
+                            {activePegId === 'ALL'
+                                ? `Semua Pegawai (${pegawaiList.length})`
+                                : (activePegObj?.nama_lengkap || 'Pilih Pegawai')}
+                        </span>
+                        {activePegObj && (
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                                T: {activePegObj.activeDaysCount}
+                            </span>
+                        )}
+                        <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                </div>
+
+                {isDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden w-full">
+                        <div className="p-2 border-b border-slate-100 bg-slate-50/60">
+                            <div className="relative">
+                                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                    type="text"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    placeholder="Cari nama atau NIP pegawai..."
+                                    className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs outline-none focus:border-ppm-blue"
+                                />
+                            </div>
+                        </div>
+                        <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
+                            {dropdownPegList.map(p => {
+                                const isSel = activePegId === String(p.id);
+                                return (
+                                    <button
+                                        key={`dd-peg-${p.id}`}
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedPegawaiId(String(p.id));
+                                            setExpandedDay(null);
+                                            setIsDropdownOpen(false);
+                                        }}
+                                        className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors ${
+                                            isSel
+                                                ? 'bg-blue-50 text-ppm-blue font-bold'
+                                                : 'text-slate-700 hover:bg-slate-50 font-medium'
+                                        }`}
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="truncate">{p.nama_lengkap}</div>
+                                            <div className="text-[10px] text-slate-400 truncate">
+                                                {p.nip || '-'}{p.bidang_singkatan ? ` • ${p.bidang_singkatan}` : ''}
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                                                T:{p.activeDaysCount}
+                                            </span>
+                                            {isSel && <Check size={14} className="text-ppm-blue" />}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                            {dropdownPegList.length === 0 && (
+                                <div className="px-3 py-4 text-center text-xs text-slate-400 italic">
+                                    Pegawai tidak ditemukan
+                                </div>
+                            )}
+                            <div className="pt-1 mt-1 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedPegawaiId('ALL');
+                                        setExpandedDay(null);
+                                        setIsDropdownOpen(false);
+                                    }}
+                                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors ${
+                                        activePegId === 'ALL'
+                                            ? 'bg-blue-50 text-ppm-blue font-bold'
+                                            : 'text-slate-500 hover:bg-slate-50 font-semibold'
+                                    }`}
+                                >
+                                    <span>-- Tampilkan Semua ({pegawaiList.length} Pegawai) --</span>
+                                    {activePegId === 'ALL' && <Check size={14} className="shrink-0 text-ppm-blue" />}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {displayedPegawaiList.map((pegawai, pIdx) => {
+                const selectedDay = expandedDay?.pegawaiId === pegawai.id ? expandedDay.dayNum : null;
+                const selectedActsRaw = selectedDay ? ((pegawai.activitiesByDay && pegawai.activitiesByDay[selectedDay]) || []) : [];
+                const selectedActs: any[] = [];
+                selectedActsRaw.forEach((a: any) => {
+                    const aId = a.id;
+                    const aName = (a.nama_kegiatan || a.nama || '').trim().toLowerCase();
+                    const isDup = selectedActs.some((u: any) =>
+                        (aId && u.id && String(u.id) === String(aId)) ||
+                        (aName && ((u.nama_kegiatan || u.nama || '').trim().toLowerCase() === aName))
+                    );
+                    if (!isDup) selectedActs.push(a);
+                });
+
+                return (
+                    <div key={`mob-logbook-${pegawai.id}`} className="bg-slate-50/60 rounded-2xl border border-slate-200/80 p-3 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                                <div className="text-xs font-extrabold text-slate-800 truncate">
+                                    {activePegId === 'ALL' ? `${pIdx + 1}. ` : ''}{pegawai.nama_lengkap}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
+                                    <span className="truncate">{pegawai.nip || '-'}</span>
+                                    {pegawai.bidang_singkatan && (
+                                        <span className="px-1.5 py-0.5 bg-white text-slate-600 rounded font-bold text-[9px] border border-slate-200 shrink-0">
+                                            {pegawai.bidang_singkatan}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200" title="Hari Bertugas">
+                                    T: {pegawai.activeDaysCount}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-white text-slate-600 border border-slate-200" title="Hari Kosong">
+                                    K: {pegawai.emptyDaysCount}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1">
+                            {daysArray.map(dayNum => {
+                                const isRedDay = redDaySet.has(dayNum);
+                                const acts = (pegawai.activitiesByDay && pegawai.activitiesByDay[dayNum]) || [];
+                                const hasActs = acts.length > 0;
+                                const allDraft = hasActs && acts.every((a: any) => a.isDraft);
+                                const isSelected = selectedDay === dayNum;
+
+                                return (
+                                    <button
+                                        key={`mob-d-${pegawai.id}-${dayNum}`}
+                                        type="button"
+                                        onClick={() => {
+                                            if (!hasActs) return;
+                                            setExpandedDay(prev =>
+                                                prev?.pegawaiId === pegawai.id && prev?.dayNum === dayNum
+                                                    ? null
+                                                    : { pegawaiId: pegawai.id, dayNum }
+                                            );
+                                        }}
+                                        className={`py-1 rounded-lg text-[10px] font-bold border text-center transition-all ${
+                                            hasActs
+                                                ? allDraft
+                                                    ? `bg-amber-100 text-amber-800 border-amber-300 cursor-pointer ${isSelected ? 'ring-2 ring-amber-500' : ''}`
+                                                    : `bg-blue-500 text-white border-blue-600 cursor-pointer ${isSelected ? 'ring-2 ring-blue-300' : ''}`
+                                                : isRedDay
+                                                ? 'bg-red-50/70 text-red-400 border-red-100'
+                                                : 'bg-white text-slate-400 border-slate-200/70'
+                                        }`}
+                                    >
+                                        {dayNum}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {selectedDay && selectedActs.length > 0 && (
+                            <div className="bg-white rounded-xl border border-slate-200 p-2.5 space-y-1.5">
+                                <div className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                                    {selectedDay} {bulanName} {effectiveRekapTahun} ({selectedActs.length} Kegiatan)
+                                </div>
+                                {selectedActs.map((act: any, aIdx: number) => (
+                                    <div key={aIdx} className="flex items-start justify-between gap-2 text-[11px] border-t border-slate-100 pt-1.5 first:border-t-0 first:pt-0">
+                                        <span className="font-bold text-slate-700 leading-snug break-words flex-1 min-w-0">
+                                            {act.nama_kegiatan || act.nama || '-'}
+                                        </span>
+                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${
+                                            act.isDraft ? 'bg-amber-100 text-amber-800' : 'bg-blue-50 text-blue-700'
+                                        }`}>
+                                            {act.isDraft ? 'Draft' : 'Resmi'}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
+    );
+});
+
 const DraftJadwal: React.FC<DraftJadwalProps> = ({ 
     onNavigateToDaftar,
     onNavigateToLogbook,
@@ -563,6 +860,18 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
 
     // View Mode Switcher: 'draft' (Daftar Draft Jadwal) vs 'logbook' (Logbook Matriks Pegawai)
     const [mainViewMode, setMainViewMode] = useState<'draft' | 'logbook'>('draft');
+    const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 767px)');
+        const onChange = (e: MediaQueryListEvent) => setIsMobileView(e.matches);
+        setIsMobileView(mq.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, []);
     const [selectedCellSchedule, setSelectedCellSchedule] = useState<{
         pegawai: any;
         day: number;
@@ -3442,13 +3751,13 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
             )}
 
             {/* Filter & Search Bar: Hanya ditampilkan pada mode list draft */}
-            {/* Filter & Search Bar: Hanya ditampilkan pada mode list draft - Strictly 1 Baris */}
+            {/* Filter & Search Bar: Grid proporsional di mobile/PWA tanpa space kosong, 1 baris di desktop */}
             {!currentActiveDraft && (
-                <div className="bg-white px-2.5 py-2 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between gap-2 flex-nowrap overflow-x-auto custom-scrollbar">
+                <div className="bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2">
                     {/* Filter & Pencarian (Kiri) */}
-                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full xl:w-auto">
                         {/* Search Input */}
-                        <div className="relative w-36 sm:w-44">
+                        <div className="relative col-span-2 sm:w-44">
                             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                             <input
                                 type="text"
@@ -3465,7 +3774,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                         {/* Indikator Bidang untuk User Bidang */}
                         {!isGlobalOrInstansiUser && (user?.bidang_singkatan || user?.bidang_nama) && (
                             <div 
-                                className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold rounded-xl shrink-0"
+                                className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1 px-2.5 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold rounded-xl shrink-0"
                                 title="Draft kegiatan difilter otomatis khusus bidang Anda"
                             >
                                 <Building2 size={12} className="text-indigo-500 shrink-0" />
@@ -3478,7 +3787,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                             <select
                                 value={statusFilter}
                                 onChange={e => setStatusFilter(e.target.value as any)}
-                                className="w-24 sm:w-28 px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold shrink-0 cursor-pointer"
+                                className="w-full sm:w-28 px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold cursor-pointer"
                                 style={{ color: '#1e293b' }}
                                 title="Filter Status Draft Kegiatan"
                             >
@@ -3495,7 +3804,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                             <select
                                 value={selectedJenisFilter}
                                 onChange={e => setSelectedJenisFilter(e.target.value)}
-                                className="w-28 sm:w-32 max-w-[125px] px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold shrink-0 truncate cursor-pointer"
+                                className="w-full sm:w-32 sm:max-w-[125px] px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold truncate cursor-pointer"
                                 style={{ color: '#1e293b' }}
                                 title="Filter Jenis Kegiatan"
                             >
@@ -3516,7 +3825,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                         <select
                             value={selectedBulanFilter}
                             onChange={e => setSelectedBulanFilter(e.target.value)}
-                            className="w-24 px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold shrink-0 cursor-pointer"
+                            className="w-full sm:w-24 px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold cursor-pointer"
                             style={{ color: '#1e293b' }}
                             title="Filter Bulan Pelaksanaan / Pembuatan Draft"
                         >
@@ -3539,7 +3848,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                         <select
                             value={selectedTahunFilter}
                             onChange={e => setSelectedTahunFilter(e.target.value)}
-                            className="w-18 px-1.5 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold shrink-0 cursor-pointer"
+                            className="w-full sm:w-20 px-2 py-1.5 text-xs bg-slate-50 text-slate-800 border border-slate-200 rounded-xl outline-none focus:border-ppm-blue font-semibold cursor-pointer"
                             style={{ color: '#1e293b' }}
                             title="Filter Tahun Pelaksanaan / Pembuatan Draft"
                         >
@@ -3551,41 +3860,85 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                             ))}
                         </select>
 
-                        {/* Scope Switcher: Bidang / Personal */}
-                        {mainViewMode !== 'logbook' && (
-                            <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 shrink-0 text-xs font-bold">
+                        {/* Scope Switcher + Mobile View Switcher row */}
+                        <div className="col-span-2 sm:col-span-1 flex items-center justify-between gap-2 w-full sm:w-auto">
+                            {mainViewMode !== 'logbook' ? (
+                                <div className="flex flex-1 sm:flex-none items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 text-xs font-bold">
+                                    <button
+                                        type="button"
+                                        onClick={() => setVisibilityFilter('bidang')}
+                                        className={`flex-1 sm:flex-none justify-center px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                                            visibilityFilter === 'bidang'
+                                                ? 'bg-white text-indigo-700 shadow-xs font-black'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                        title="Draft Bidang: dapat dilihat semua personil bidang"
+                                    >
+                                        <Building2 size={11} />
+                                        <span>Bidang</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setVisibilityFilter('personal')}
+                                        className={`flex-1 sm:flex-none justify-center px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                                            visibilityFilter === 'personal'
+                                                ? 'bg-white text-amber-700 shadow-xs font-black'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                        title="Draft Personal: hanya muncul di halaman Anda"
+                                    >
+                                        <User size={11} />
+                                        <span>Personal</span>
+                                    </button>
+                                </div>
+                            ) : (
+                                <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 border border-blue-200/80 text-ppm-blue rounded-xl text-[11px] font-bold">
+                                    <Calendar size={12} className="shrink-0" />
+                                    <span>Mode Logbook</span>
+                                </div>
+                            )}
+
+                            {/* Mobile-only inline View Switcher beside Scope Switcher */}
+                            <div className="flex xl:hidden ml-auto items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 shrink-0 shadow-2xs">
                                 <button
                                     type="button"
-                                    onClick={() => setVisibilityFilter('bidang')}
-                                    className={`px-2 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
-                                        visibilityFilter === 'bidang'
-                                            ? 'bg-white text-indigo-700 shadow-xs font-black'
-                                            : 'text-slate-500 hover:text-slate-800'
+                                    onClick={() => {
+                                        setMainViewMode('draft');
+                                        setViewTrash(false);
+                                    }}
+                                    className={`p-1.5 rounded-lg transition-all flex items-center justify-center cursor-pointer ${
+                                        mainViewMode === 'draft' && !viewTrash
+                                            ? 'bg-white text-ppm-blue shadow-xs font-bold ring-1 ring-slate-200/60'
+                                            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/50'
                                     }`}
-                                    title="Draft Bidang: dapat dilihat semua personil bidang"
+                                    title="Tampilan Daftar Draft Kegiatan"
                                 >
-                                    <Building2 size={11} />
-                                    <span>Bidang</span>
+                                    <LayoutGrid size={14} />
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setVisibilityFilter('personal')}
-                                    className={`px-2 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
-                                        visibilityFilter === 'personal'
-                                            ? 'bg-white text-amber-700 shadow-xs font-black'
-                                            : 'text-slate-500 hover:text-slate-800'
+                                    onClick={() => {
+                                        setMainViewMode('logbook');
+                                        setViewTrash(false);
+                                        loadRekapData(activeLogbookBulan, activeLogbookTahun);
+                                    }}
+                                    className={`p-1.5 rounded-lg transition-all flex items-center justify-center cursor-pointer ${
+                                        mainViewMode === 'logbook' && !viewTrash
+                                            ? 'bg-white text-ppm-blue shadow-xs font-bold ring-1 ring-slate-200/60'
+                                            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/50'
                                     }`}
-                                    title="Draft Personal: hanya muncul di halaman Anda"
+                                    title="Tampilan Logbook Penugasan Pegawai"
                                 >
-                                    <User size={11} />
-                                    <span>Personal</span>
+                                    <Calendar size={14} />
                                 </button>
                             </div>
-                        )}
+                        </div>
                     </div>
 
-                    {/* View Switcher: Icon-Only (Tepat di tengah antara Tahun dan Rekap Jadwal) */}
-                    <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 shrink-0 shadow-2xs">
+                    {/* View Switcher & Tombol Aksi (Kanan) */}
+                    <div className="flex items-center justify-between xl:justify-end gap-1.5 w-full xl:w-auto pt-1.5 xl:pt-0 border-t xl:border-t-0 border-slate-100">
+                    {/* View Switcher: Desktop */}
+                    <div className="hidden xl:flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/80 shrink-0 shadow-2xs">
                         <button
                             type="button"
                             onClick={() => {
@@ -3619,17 +3972,18 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                         </button>
                     </div>
 
-                    {/* Tombol Aksi (Kanan) */}
-                    <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
+                    {/* Tombol Aksi (Kanan): Grid penuh proporsional di mobile, flex di desktop */}
+                    <div className={`grid ${viewTrash ? 'grid-cols-2' : 'grid-cols-3'} sm:flex sm:items-center gap-1.5 w-full xl:w-auto`}>
                         {/* Tombol Rekap Jadwal */}
                         <button
                             type="button"
                             onClick={handleOpenRekapModal}
-                            className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-ppm-blue border border-slate-200 hover:border-ppm-blue/40 font-bold text-xs rounded-xl shadow-2xs active:scale-95 transition-all shrink-0 cursor-pointer"
+                            className="flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-ppm-blue border border-slate-200 hover:border-ppm-blue/40 font-bold text-[11px] sm:text-xs rounded-xl shadow-2xs active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                             title="Rekapan Jadwal Penugasan Pegawai & Kegiatan"
                         >
-                            <Table size={13} className="text-ppm-blue" />
-                            <span>Rekap Jadwal</span>
+                            <Table size={13} className="text-ppm-blue shrink-0" />
+                            <span className="truncate">Rekap</span>
+                            <span className="hidden sm:inline">Jadwal</span>
                         </button>
 
                         {/* Tombol Tempat Sampah (Selalu tampil di sebelah tombol Buat Draft) */}
@@ -3642,17 +3996,17 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                                     setMainViewMode('draft');
                                 }
                             }}
-                            className={`flex items-center gap-1 px-2.5 py-1.5 font-bold text-xs rounded-xl border shadow-2xs active:scale-95 transition-all shrink-0 cursor-pointer ${
+                            className={`flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 font-bold text-[11px] sm:text-xs rounded-xl border shadow-2xs active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
                                 viewTrash
                                     ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600 ring-2 ring-rose-200'
                                     : 'bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 border-slate-200 hover:border-rose-300'
                             }`}
                             title={viewTrash ? 'Kembali ke Daftar Aktif' : 'Buka Tempat Sampah Draft Jadwal'}
                         >
-                            <Trash2 size={13} className={viewTrash ? 'text-white' : 'text-slate-400 group-hover:text-rose-600'} />
-                            <span>Tempat Sampah</span>
+                            <Trash2 size={13} className={`shrink-0 ${viewTrash ? 'text-white' : 'text-slate-400 group-hover:text-rose-600'}`} />
+                            <span className="truncate">Sampah</span>
                             {trashCount > 0 && (
-                                <span className={`px-1.5 py-0.5 text-[10px] font-black rounded-full leading-none ${
+                                <span className={`px-1.5 py-0.5 text-[9px] font-black rounded-full leading-none ${
                                     viewTrash ? 'bg-white text-rose-600' : 'bg-rose-100 text-rose-700'
                                 }`}>
                                     {trashCount}
@@ -3664,13 +4018,14 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                         {!viewTrash && (
                             <button
                                 onClick={handleOpenCreateModal}
-                                className="flex items-center gap-1 px-3 py-1.5 bg-ppm-blue hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs active:scale-95 transition-all shrink-0 cursor-pointer"
+                                className="flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-ppm-blue hover:bg-blue-700 text-white font-bold text-[11px] sm:text-xs rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                                 title="Buat Draft Kegiatan Baru"
                             >
-                                <Plus size={13} className="stroke-[3]" />
+                                <Plus size={13} className="stroke-[3] shrink-0" />
                                 <span>Buat Draft</span>
                             </button>
                         )}
+                    </div>
                     </div>
                 </div>
             )}
@@ -4676,24 +5031,29 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
 
                     return (
                         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-2 sm:p-2.5 space-y-2 animate-in fade-in duration-200">
-                            {/* Header Bar Ringkas (1 Baris) */}
-                            <div className="flex items-center justify-between gap-2.5 bg-white p-2 px-3 rounded-xl border border-slate-100 shadow-2xs">
-                                <div className="flex items-center gap-2 shrink-0">
-                                    <div className="p-1.5 bg-blue-50 text-ppm-blue rounded-lg border border-blue-100 shadow-2xs shrink-0">
-                                        <Calendar size={14} className="stroke-[2.5]" />
+                            {/* Header Bar Ringkas (Responsive wrap di mobile/PWA) */}
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 bg-white p-2.5 px-3 rounded-xl border border-slate-100 shadow-2xs">
+                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <div className="p-1.5 bg-blue-50 text-ppm-blue rounded-lg border border-blue-100 shadow-2xs shrink-0">
+                                            <Calendar size={14} className="stroke-[2.5]" />
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            <h3 className="text-xs font-black text-slate-800 leading-tight truncate">Logbook Penugasan Pegawai</h3>
+                                            <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold border border-slate-200 shrink-0">
+                                                {bulanName} {effectiveRekapTahun}
+                                            </span>
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-1.5">
-                                        <h3 className="text-xs font-black text-slate-800 leading-tight">Logbook Penugasan Pegawai</h3>
-                                        <span className="text-[9.5px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold border border-slate-200">
-                                            {bulanName} {effectiveRekapTahun}
-                                        </span>
+                                    <div className="md:hidden px-2 py-0.5 bg-slate-100 rounded-lg text-slate-700 text-[10px] font-bold border border-slate-200/60 whitespace-nowrap shrink-0">
+                                        {logbookFilteredPegawai.length} Pegawai
                                     </div>
                                 </div>
 
-                                {/* Right: Legenda 1 Baris & Counter Pegawai */}
-                                <div className="flex items-center gap-2 flex-nowrap overflow-x-auto text-[9.5px] shrink-0">
-                                    <div className="flex items-center gap-2.5 py-1 px-2.5 bg-slate-50/90 rounded-lg border border-slate-100 whitespace-nowrap shrink-0">
-                                        <span className="font-bold text-slate-400 uppercase text-[8.5px] tracking-wider mr-0.5">Legenda:</span>
+                                {/* Right: Legenda & Counter Pegawai */}
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] w-full md:w-auto md:justify-end">
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-1 px-2.5 bg-slate-50/90 rounded-lg border border-slate-100 w-full md:w-auto">
+                                        <span className="font-bold text-slate-400 uppercase text-[9px] tracking-wider">Legenda:</span>
                                         <div className="flex items-center gap-1">
                                             <span className="w-2 h-2 rounded bg-blue-500 shrink-0"></span>
                                             <span className="font-bold text-slate-700">Resmi</span>
@@ -4708,7 +5068,7 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                                         </div>
                                     </div>
 
-                                    <div className="px-2.5 py-1 bg-slate-100 rounded-lg text-slate-700 text-[9.5px] font-bold border border-slate-200/60 whitespace-nowrap shrink-0">
+                                    <div className="hidden md:block px-2.5 py-1 bg-slate-100 rounded-lg text-slate-700 text-[9.5px] font-bold border border-slate-200/60 whitespace-nowrap shrink-0">
                                         {logbookFilteredPegawai.length} Pegawai
                                     </div>
                                 </div>
@@ -4724,7 +5084,19 @@ const DraftJadwal: React.FC<DraftJadwalProps> = ({
                                 <div className="py-16 text-center text-slate-400 text-xs font-semibold border border-dashed border-slate-200 rounded-2xl">
                                     Tidak ada data pegawai yang sesuai dengan filter pencarian / bidang yang dipilih.
                                 </div>
+                            ) : isMobileView ? (
+                                <MobileLogbookCardView
+                                    pegawaiList={logbookFilteredPegawai}
+                                    daysArray={daysArray}
+                                    effectiveRekapTahun={effectiveRekapTahun}
+                                    effectiveRekapBulan={effectiveRekapBulan}
+                                    bulanName={bulanName}
+                                    holidays={holidays}
+                                    myPegawaiId={Number(user?.profil_pegawai_id || (user as any)?.pegawai_id || 0)}
+                                    myUserId={Number(user?.id || 0)}
+                                />
                             ) : (
+                                /* Desktop Table View (>= md) */
                                 <div 
                                     ref={logbookContainerRef}
                                     onMouseMove={handleTableMouseMove}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   Eye,
@@ -387,6 +388,48 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
   // Perencanaan Modal State
   const [isPerencanaanModalOpen, setIsPerencanaanModalOpen] = useState(false);
+  const [selectedMonthlyButirFilter, setSelectedMonthlyButirFilter] = useState<string>('');
+  const [isButirDropdownOpen, setIsButirDropdownOpen] = useState(false);
+  const [butirDropdownSearch, setButirDropdownSearch] = useState('');
+  const butirDropdownRef = useRef<HTMLDivElement>(null);
+  const butirListRef = useRef<HTMLDivElement>(null);
+  const selectedButirOptionRef = useRef<HTMLButtonElement>(null);
+  const [expandedMobileFilePegawaiIds, setExpandedMobileFilePegawaiIds] = useState<Set<number>>(new Set());
+  const [isMobileView, setIsMobileView] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobileView(e.matches);
+    setIsMobileView(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isButirDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (butirDropdownRef.current && !butirDropdownRef.current.contains(e.target as Node)) {
+        setIsButirDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    const rafId = requestAnimationFrame(() => {
+      const listEl = butirListRef.current;
+      const selectedEl = selectedButirOptionRef.current;
+      if (listEl && selectedEl) {
+        const prevEl = selectedEl.previousElementSibling as HTMLElement | null;
+        const targetTop = prevEl ? prevEl.offsetTop - 6 : selectedEl.offsetTop - 6;
+        listEl.scrollTop = Math.max(0, targetTop);
+      }
+    });
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      cancelAnimationFrame(rafId);
+    };
+  }, [isButirDropdownOpen]);
   const [modalYear, setModalYear] = useState<number | null>(null);
   const [modalType, setModalType] = useState<'perencanaan' | 'penilaian' | 'upload'>('perencanaan');
   const [modalMonth, setModalMonth] = useState<number | null>(null);
@@ -2605,6 +2648,32 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     const ratios: Record<string, { submitted: number; total: number }> = {};
     if (rawRecords.length === 0) return ratios;
 
+    // Pre-index valid pendukung docs per pegawai & month (O(Pegawai * Docs) sekali saja)
+    const docsByPegawaiMonth = new Map<number, Map<number, any[]>>();
+    rawRecords.forEach(r => {
+      const mMap = new Map<number, any[]>();
+      (r.pendukungList || []).forEach((p: any) => {
+        if (
+          p.docName !== null &&
+          p.docName !== undefined &&
+          p.docName !== 'null' &&
+          String(p.docName).trim() !== ''
+        ) {
+          const m = Number(p.bulan || p.month || 0);
+          if (m >= 1 && m <= 12) {
+            const arr = mMap.get(m);
+            if (arr) arr.push(p);
+            else mMap.set(m, [p]);
+          } else {
+            const arr = mMap.get(0);
+            if (arr) arr.push(p);
+            else mMap.set(0, [p]);
+          }
+        }
+      });
+      docsByPegawaiMonth.set(r.pegawaiId, mMap);
+    });
+
     // Get list of all items for this bidang
     const subActivities = getSubActivitiesForBidang(bid)
       .map(item => ({ name: item.name }));
@@ -2615,7 +2684,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     allItems.forEach(item => {
       const records = filterRecordsForButirSkp(rawRecords, item.name);
       const total = records.length;
-      
+
       for (let monthIndex = 1; monthIndex <= 12; monthIndex++) {
         const cellKey = `${item.name}_${monthIndex}`;
         if (total === 0) {
@@ -2623,15 +2692,17 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           continue;
         }
 
-        const submitted = records.filter(r => {
-          return r.pendukungList?.some((p: any) => 
-            matchPendukungDoc(p, monthIndex, item.name) && 
-            p.docName !== null && 
-            p.docName !== undefined && 
-            p.docName !== 'null' && 
-            String(p.docName).trim() !== ''
-          );
-        }).length;
+        let submitted = 0;
+        for (let i = 0; i < records.length; i++) {
+          const mMap = docsByPegawaiMonth.get(records[i].pegawaiId);
+          if (!mMap) continue;
+          const candidates = mMap.get(monthIndex);
+          const fallback = mMap.get(0);
+          const matched =
+            (candidates && candidates.some((p: any) => matchPendukungDoc(p, monthIndex, item.name))) ||
+            (fallback && fallback.some((p: any) => matchPendukungDoc(p, monthIndex, item.name)));
+          if (matched) submitted++;
+        }
 
         ratios[cellKey] = { submitted, total };
       }
@@ -2722,6 +2793,62 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
     return map;
   }, [monthlyConfigsList, mappingSubKegiatans, selectedBidangId, monthlySelectedYear, currentUser]);
+
+  // Pre-compute personal SKP completion counter per butir (for dropdown progress badges)
+  const personalButirStats = useMemo(() => {
+    const bid = selectedBidangId || (currentUser?.bidang_id ? Number(currentUser.bidang_id) : 1);
+    const keyPrefix = `${monthlySelectedYear}_${bid}`;
+    const rawRecords = pegawaiSkpState[keyPrefix] || [];
+    const stats: Record<string, { done: number; total: number; assigned: boolean }> = {};
+    const myId = Number(currentUserPegawaiId);
+    if (!myId || rawRecords.length === 0) return stats;
+
+    const myRecord = rawRecords.find(r => Number(r.pegawaiId) === myId);
+    const mMap = new Map<number, any[]>();
+    if (myRecord) {
+      (myRecord.pendukungList || []).forEach((p: any) => {
+        if (
+          p.docName !== null &&
+          p.docName !== undefined &&
+          p.docName !== 'null' &&
+          String(p.docName).trim() !== ''
+        ) {
+          const m = Number(p.bulan || p.month || 0);
+          const bucket = m >= 1 && m <= 12 ? m : 0;
+          const arr = mMap.get(bucket);
+          if (arr) arr.push(p);
+          else mMap.set(bucket, [p]);
+        }
+      });
+    }
+
+    const subActivities = getSubActivitiesForBidang(bid).map(item => ({ name: item.name }));
+    const manualItems = getManualItemsForBidang(bid, monthlySelectedYear).map(name => ({ name }));
+    const allItems = [...subActivities, ...manualItems];
+
+    allItems.forEach(item => {
+      const records = filterRecordsForButirSkp(rawRecords, item.name);
+      const assigned = records.some(r => Number(r.pegawaiId) === myId);
+      let total = 0;
+      let done = 0;
+      for (let monthIndex = 1; monthIndex <= 12; monthIndex++) {
+        const cfg = getSkpMonthConfigForButir(item.name, monthIndex);
+        if (!cfg.is_active) continue;
+        total++;
+        if (myRecord) {
+          const candidates = mMap.get(monthIndex);
+          const fallback = mMap.get(0);
+          const matched =
+            (candidates && candidates.some((p: any) => matchPendukungDoc(p, monthIndex, item.name))) ||
+            (fallback && fallback.some((p: any) => matchPendukungDoc(p, monthIndex, item.name)));
+          if (matched) done++;
+        }
+      }
+      stats[item.name] = { done, total, assigned };
+    });
+
+    return stats;
+  }, [monthlySelectedYear, selectedBidangId, currentUser, currentUserPegawaiId, pegawaiSkpState, customAssignments, mappingSubKegiatans, dbPegawaiList, monthlyConfigsLookupMap]);
 
   // Pre-compute user assignments lookup map for O(1) rendering lookups
   const userAssignmentsLookupMap = useMemo(() => {
@@ -3400,16 +3527,170 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     }
 
     // Split view for page-level sticky scrolling sync
+    const activeSelectedButir =
+      selectedMonthlyButirFilter === 'ALL'
+        ? 'ALL'
+        : allItems.some(i => i.name === selectedMonthlyButirFilter)
+          ? selectedMonthlyButirFilter
+          : (allItems[0]?.name || 'ALL');
+    const displayedItems =
+      activeSelectedButir === 'ALL'
+        ? allItems
+        : allItems.filter(i => i.name === activeSelectedButir);
+
     return (
-      <div className="flex flex-col w-full animate-in fade-in duration-300">
-        {/* Mobile Card View (< md): 1 Kartu = 1 Butir SKP + Grid 4x3 Bulan */}
-        <div className="md:hidden space-y-3">
-          {allItems.length === 0 ? (
+      <div className="flex flex-col w-full min-w-0 animate-in fade-in duration-300">
+        {allItems.length > 0 && (() => {
+          const activeItemObj = allItems.find(i => i.name === activeSelectedButir);
+          const activeLabel = activeSelectedButir === 'ALL'
+            ? `Semua Butir SKP (${allItems.length})`
+            : activeItemObj
+              ? `${activeItemObj.code ? `[${activeItemObj.code}] ` : ''}${activeItemObj.name}`
+              : 'Pilih Butir SKP';
+          const q = butirDropdownSearch.trim().toLowerCase();
+          const filteredDropdownItems = q
+            ? allItems.filter(it => `${it.code || ''} ${it.name}`.toLowerCase().includes(q))
+            : allItems;
+          const activeMyStat = activeSelectedButir !== 'ALL' ? personalButirStats[activeSelectedButir] : undefined;
+
+          return (
+            <div ref={butirDropdownRef} className="mb-3 relative w-full min-w-0 bg-slate-50/80 p-2.5 sm:p-3 rounded-2xl border border-slate-200/70">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 w-full min-w-0">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider shrink-0">
+                  Pilih Butir SKP:
+                </label>
+                <div className="relative flex-1 min-w-0 w-full">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsButirDropdownOpen(prev => !prev);
+                      setButirDropdownSearch('');
+                    }}
+                    className="w-full min-w-0 flex items-center justify-between gap-2 bg-white border border-slate-200 text-slate-800 text-xs font-bold rounded-xl px-3 py-2 text-left hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  >
+                    <span className="truncate flex-1 min-w-0">{activeLabel}</span>
+                    {activeMyStat && (activeMyStat.assigned || activeMyStat.done > 0) && (
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                          activeMyStat.total > 0 && activeMyStat.done >= activeMyStat.total
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : activeMyStat.done > 0
+                            ? 'bg-amber-100 text-amber-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
+                        title="Keterisian pribadi Anda"
+                      >
+                        {activeMyStat.done}/{activeMyStat.total}
+                      </span>
+                    )}
+                    <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${isButirDropdownOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isButirDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden w-full">
+                      {allItems.length > 5 && (
+                        <div className="p-2 border-b border-slate-100 bg-slate-50/60">
+                          <div className="relative">
+                            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              value={butirDropdownSearch}
+                              onChange={(e) => setButirDropdownSearch(e.target.value)}
+                              placeholder="Cari butir SKP..."
+                              className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs outline-none focus:border-indigo-400"
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <div ref={butirListRef} className="relative max-h-60 overflow-y-auto p-1.5 space-y-1">
+                        {filteredDropdownItems.map((it, i) => {
+                          const selected = activeSelectedButir === it.name;
+                          const myStat = personalButirStats[it.name];
+                          return (
+                            <button
+                              key={`opt-butir-${i}`}
+                              ref={selected ? selectedButirOptionRef : undefined}
+                              type="button"
+                              onClick={() => {
+                                setSelectedMonthlyButirFilter(it.name);
+                                setIsButirDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-xl text-xs leading-snug flex items-start justify-between gap-2 transition-colors ${
+                                selected
+                                  ? 'bg-indigo-50 text-indigo-700 font-bold'
+                                  : 'text-slate-700 hover:bg-slate-50 font-medium'
+                              }`}
+                            >
+                              <span className="whitespace-normal break-words flex-1 min-w-0">
+                                {it.code && (
+                                  <span className="font-mono text-[10px] text-indigo-600 mr-1.5">[{it.code}]</span>
+                                )}
+                                {it.name}
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                                {myStat && (myStat.assigned || myStat.done > 0) ? (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                                      myStat.total > 0 && myStat.done >= myStat.total
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : myStat.done > 0
+                                        ? 'bg-amber-100 text-amber-700'
+                                        : 'bg-rose-100 text-rose-700'
+                                    }`}
+                                    title="Keterisian pribadi Anda"
+                                  >
+                                    {myStat.done}/{myStat.total}
+                                  </span>
+                                ) : myStat ? (
+                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-400">
+                                    -
+                                  </span>
+                                ) : null}
+                                {selected && <Check size={14} className="text-indigo-600" />}
+                              </div>
+                            </button>
+                          );
+                        })}
+                        {filteredDropdownItems.length === 0 && (
+                          <div className="px-3 py-4 text-center text-xs text-slate-400 italic">
+                            Tidak ditemukan
+                          </div>
+                        )}
+                        <div className="pt-1 mt-1 border-t border-slate-100">
+                          <button
+                            ref={activeSelectedButir === 'ALL' ? selectedButirOptionRef : undefined}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMonthlyButirFilter('ALL');
+                              setIsButirDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors ${
+                              activeSelectedButir === 'ALL'
+                                ? 'bg-indigo-50 text-indigo-700 font-bold'
+                                : 'text-slate-500 hover:bg-slate-50 font-semibold'
+                            }`}
+                          >
+                            <span>-- Tampilkan Semua ({allItems.length} Butir SKP) --</span>
+                            {activeSelectedButir === 'ALL' && <Check size={14} className="shrink-0 text-indigo-600" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        {isMobileView ? (
+        /* Mobile Card View (< md): 1 Kartu = 1 Butir SKP + Grid 4x3 Bulan */
+        <div className="space-y-3">
+          {displayedItems.length === 0 ? (
             <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-200/80">
               Belum ada butir SKP untuk bidang ini. Silakan klik "Tambah Butir SKP" di atas untuk menambahkan secara manual.
             </div>
           ) : (
-            allItems.map((item, idx) => {
+            displayedItems.map((item, idx) => {
               const activeMonths = months.filter((_, mIdx) => getSkpMonthConfigForButir(item.name, mIdx + 1).is_active);
               const doneMonthsCount = activeMonths.filter((_, mIdx) => {
                 const realIdx = months.findIndex(m => m === activeMonths[mIdx]) + 1;
@@ -3542,9 +3823,9 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
             })
           )}
         </div>
-
-        {/* Desktop Table (>= md) */}
-        <div className="hidden md:block">
+        ) : (
+        /* Desktop Table (>= md) */
+        <div>
         {/* Header Table: sticky top-[64px] */}
         <div
           ref={monthlyHeaderRef}
@@ -3591,7 +3872,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                 ))}
               </colgroup>
               <tbody className="divide-y divide-slate-100 bg-white">
-                {allItems.map((item, idx) => {
+                {displayedItems.map((item, idx) => {
                   const isManual = item.isManual;
                   return (
                     <tr key={idx} className="group hover:bg-slate-50/70 transition-colors">
@@ -3817,6 +4098,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
           </table>
         </div>
         </div>
+        )}
       </div>
     );
   };
@@ -4000,7 +4282,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         </div>
 
         {/* Main Table Card */}
-        <div className="bg-white rounded-[32px] border border-slate-100 shadow-2xl shadow-slate-150/40 p-6">
+        <div className="bg-white rounded-2xl sm:rounded-[32px] border border-slate-100 shadow-2xl shadow-slate-150/40 p-3 sm:p-6">
           <div className="relative">
             {renderMonthlyDocsTableContent(false)}
           </div>
@@ -4014,12 +4296,12 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-top-4 duration-500">
       {/* Dynamic Navigation Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200/80 pb-1 shrink-0">
-        <div className="flex gap-2">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 border-b border-slate-200/80 pb-2.5 shrink-0">
+        <div className={`${!isPublic ? 'grid grid-cols-2 sm:flex' : 'flex'} gap-1.5 sm:gap-2 w-full lg:w-auto`}>
           {!isPublic && (
             <button
-              onClick={() => setActiveTab('summary')}
-              className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer ${
+              onClick={() => React.startTransition(() => setActiveTab('summary'))}
+              className={`px-3 sm:px-5 py-2.5 sm:py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer text-center ${
                 activeTab === 'summary'
                   ? 'font-extrabold'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -4033,8 +4315,8 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
             </button>
           )}
           <button
-            onClick={() => setActiveTab('monthly_docs')}
-            className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer ${
+            onClick={() => React.startTransition(() => setActiveTab('monthly_docs'))}
+            className={`px-3 sm:px-5 py-2.5 sm:py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all duration-300 relative border-b-2 cursor-pointer text-center ${
               activeTab === 'monthly_docs'
                 ? 'font-extrabold'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -4049,24 +4331,24 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         </div>
 
         {/* Search bar or Bidang/Tahun dropdowns inside header */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 w-full lg:w-auto">
           {!isPublic && (
             <button
               onClick={openHistoryModal}
-              className="flex items-center gap-1.5 px-4.5 py-2 text-xs font-black rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 shadow-sm transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3 sm:px-4.5 py-2 text-[11px] sm:text-xs font-black rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 shadow-sm transition-all cursor-pointer shrink-0"
             >
               <History size={14} style={{ color: 'var(--theme-color-1, #0097fe)' }} />
-              <span>Riwayat Perubahan</span>
+              <span>Riwayat</span>
             </button>
           )}
           {/* Division Selector */}
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Bidang:</span>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-none">
+            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider shrink-0">Bidang:</span>
             <select
               value={selectedBidangId || ''}
               onChange={(e) => setSelectedBidangId(Number(e.target.value))}
               disabled={!canChangeBidang}
-              className="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-xl focus:ring-indigo-500 focus:border-indigo-500 block p-2 font-bold transition-all outline-none disabled:opacity-70 disabled:cursor-not-allowed"
+              className="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-xl focus:ring-indigo-500 focus:border-indigo-500 block p-2 font-bold transition-all outline-none disabled:opacity-70 disabled:cursor-not-allowed w-full sm:w-auto max-w-full truncate"
             >
               {dbBidangList.map(b => (
                 <option key={b.id} value={b.id}>{b.nama_bidang || b.singkatan}</option>
@@ -4076,7 +4358,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
           {/* Year Selector */}
           {activeTab === 'monthly_docs' && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Tahun:</span>
               <select
                 value={monthlySelectedYear}
@@ -4117,6 +4399,116 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
 
             {/* Table View Mode */}
             {viewMode === 'table' ? (
+              isMobileView ? (
+              /* Mobile Card View (< md): 1 Kartu per Tahun */
+              <div className="p-3 space-y-3 bg-slate-50/40">
+                {filteredData.length === 0 ? (
+                  <div className="p-8 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-100">
+                    Tidak ada data SKP yang cocok dengan filter atau pencarian Anda.
+                  </div>
+                ) : (
+                  filteredData.map((row) => {
+                    const ratio = {
+                      submitted: row.perencanaan.submitted || 0,
+                      total: row.perencanaan.total || 0
+                    };
+                    const ratioPenilaian = {
+                      submitted: row.penilaian.submitted || 0,
+                      total: row.penilaian.total || 0
+                    };
+                    const bidId = selectedBidangId || 1;
+                    const paririmbonKey = `${row.tahun}_${bidId}`;
+                    const paririmbonLink = paririmbonLinks[paririmbonKey] || row.paririmbon.docName;
+
+                    return (
+                      <div key={`mob-sum-${row.tahun}`} className="bg-white rounded-2xl border border-slate-200/80 p-3.5 shadow-xs space-y-2.5">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <span className="text-base font-black text-slate-800">Tahun {row.tahun}</span>
+                          {row.tahun > new Date().getFullYear() && (
+                            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-rose-50 text-rose-600 border border-rose-100">
+                              Belum Aktif
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(row.tahun, 'perencanaan')}
+                            className="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 text-left cursor-pointer hover:bg-indigo-50"
+                          >
+                            <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Perencanaan</div>
+                            <div className="text-xs font-extrabold text-indigo-700 mt-0.5 flex items-center justify-between">
+                              <span>Lihat</span>
+                              <span className="text-[10px] font-black bg-white px-1.5 py-0.5 rounded border border-indigo-100">
+                                {ratio.submitted}/{ratio.total}
+                              </span>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openDetail(row.tahun, 'penilaian')}
+                            className="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 text-left cursor-pointer hover:bg-indigo-50"
+                          >
+                            <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Penilaian Akhir</div>
+                            <div className="text-xs font-extrabold text-indigo-700 mt-0.5 flex items-center justify-between">
+                              <span>Lihat</span>
+                              <span className="text-[10px] font-black bg-white px-1.5 py-0.5 rounded border border-indigo-100">
+                                {ratioPenilaian.submitted}/{ratioPenilaian.total}
+                              </span>
+                            </div>
+                          </button>
+
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between gap-1">
+                            <div className="min-w-0">
+                              <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Paririmbon</div>
+                              {paririmbonLink ? (
+                                <button
+                                  type="button"
+                                  onClick={() => window.open(ensureAbsoluteUrl(paririmbonLink), '_blank')}
+                                  className="text-xs font-extrabold text-indigo-600 mt-0.5 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  Lihat <ExternalLink size={11} />
+                                </button>
+                              ) : (
+                                <span className="text-xs font-bold text-slate-400 mt-0.5 block">-</span>
+                              )}
+                            </div>
+                            {!isPublic && canChangeBidang && (
+                              <button
+                                type="button"
+                                onClick={() => openParirimbonEditModal(row.tahun)}
+                                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 shrink-0"
+                                title="Ubah Link Paririmbon"
+                              >
+                                <Pencil size={12} />
+                              </button>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMonthlySelectedYear(row.tahun);
+                              setActiveTab('monthly_docs');
+                            }}
+                            className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-100 text-left cursor-pointer hover:bg-emerald-50"
+                          >
+                            <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Bahan Upload</div>
+                            <div className="text-xs font-extrabold text-emerald-700 mt-0.5 flex items-center justify-between">
+                              <span>Buka 12 Bln</span>
+                              <Eye size={12} />
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              ) : (
+              /* Desktop Table (>= md) */
               <div className="overflow-x-auto p-6 pt-2">
                 <div className="rounded-2xl border border-slate-100 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.03)] overflow-hidden bg-white">
                   <table className="w-full text-xs">
@@ -4411,6 +4803,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                   </table>
                 </div>
               </div>
+              )
             ) : (
               /* Grid View Mode */
               <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 bg-slate-50/50">
@@ -4688,25 +5081,25 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
       )}
 
       {/* DETAILED PERENCANAAN KOLOM POP UP */}
-      {isPerencanaanModalOpen && modalYear && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-3xl w-full max-w-4xl shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-200">
+      {isPerencanaanModalOpen && modalYear && createPortal(
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-[9950] p-2 sm:p-4">
+          <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-[calc(100vw-16px)] sm:max-w-4xl shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[88dvh] animate-in fade-in zoom-in-95 duration-200">
 
             {/* Modal Header */}
-            <div className={`p-5 bg-ppm-slate ${theme1TextColor} flex items-center justify-between shrink-0`}>
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 bg-current/10 rounded-lg flex items-center justify-center text-current">
+            <div className={`p-3.5 sm:p-5 bg-ppm-slate ${theme1TextColor} flex items-center justify-between gap-2 shrink-0`}>
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 bg-current/10 rounded-lg flex items-center justify-center text-current shrink-0">
                   <Users size={18} />
                 </div>
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider">
-                    KELOLA {modalType === 'perencanaan' ? 'PERENCANAAN' : modalType === 'penilaian' ? 'PENILAIAN' : `BAHAN UPLOAD / BERKAS PENDUKUNG (${monthNamesId[(modalMonth || 1) - 1]})`} SKP {modalYear}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[11px] sm:text-xs font-black uppercase tracking-wider truncate">
+                    KELOLA {modalType === 'perencanaan' ? 'PERENCANAAN' : modalType === 'penilaian' ? 'PENILAIAN' : `BAHAN UPLOAD (${monthNamesId[(modalMonth || 1) - 1]})`} SKP {modalYear}
                   </h3>
-                  <p className="text-[10px] opacity-75 font-bold uppercase tracking-widest mt-0.5">
+                  <p className="text-[10px] opacity-75 font-bold uppercase tracking-widest mt-0.5 truncate">
                     {getBidangName(selectedBidangId)}
                   </p>
                   {modalButirSkp && (
-                    <span className="block text-[10px] opacity-80 font-extrabold normal-case mt-1 max-w-lg truncate" title={modalButirSkp}>
+                    <span className="block text-[10px] opacity-80 font-extrabold normal-case mt-1 truncate" title={modalButirSkp}>
                       {modalButirSkp}
                     </span>
                   )}
@@ -4714,14 +5107,15 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
               </div>
               <button
                 onClick={() => setIsPerencanaanModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-current/10 text-current opacity-70 hover:opacity-100 transition-colors"
+                className="p-2 rounded-lg hover:bg-current/10 text-current opacity-85 hover:opacity-100 transition-colors shrink-0 cursor-pointer"
+                title="Tutup"
               >
-                <X size={18} />
+                <X size={20} />
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50/40">
+            <div className="p-3 sm:p-6 overflow-y-auto space-y-4 sm:space-y-6 flex-1 bg-slate-50/40">
 
               {/* Ultra-compact Consolidated Row: Counters & Filter Checkbox */}
               {(() => {
@@ -4740,47 +5134,59 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                 const unsubmitted = total - submitted;
 
                 return (
-                  <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+                  <div className="grid grid-cols-6 md:grid-cols-5 gap-1.5 sm:gap-2.5">
                     {/* Total Personil */}
-                    <div className="bg-white px-3.5 py-1.5 rounded-xl border border-slate-200/50 flex items-center gap-2 shadow-sm select-none">
-                      <div className="w-6.5 h-6.5 bg-slate-50 text-slate-500 rounded-md flex items-center justify-center shrink-0">
-                        <Users size={12} />
+                    <div className="col-span-2 md:col-span-1 bg-white px-2 sm:px-3.5 py-1.5 rounded-xl border border-slate-200/50 flex items-center gap-1.5 sm:gap-2 shadow-sm select-none">
+                      <div className="w-5 h-5 sm:w-6.5 sm:h-6.5 bg-slate-50 text-slate-500 rounded-md flex items-center justify-center shrink-0">
+                        <Users size={11} />
                       </div>
-                      <div className="flex items-center justify-between flex-1">
-                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Total Personil</span>
-                        <span className="text-base font-black text-slate-800">{total}</span>
+                      <div className="flex items-center justify-between flex-1 min-w-0">
+                        <span className="text-[8.5px] sm:text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                          <span className="sm:hidden">Total</span>
+                          <span className="hidden sm:inline">Total Personil</span>
+                        </span>
+                        <span className="text-sm sm:text-base font-black text-slate-800">{total}</span>
                       </div>
                     </div>
 
                     {/* Sudah Unggah */}
-                    <div className="bg-emerald-50/30 px-3.5 py-1.5 rounded-xl border border-emerald-100/60 flex items-center gap-2 shadow-sm select-none">
-                      <div className="w-6.5 h-6.5 bg-emerald-100/60 text-emerald-700 rounded-md flex items-center justify-center shrink-0">
-                        <CheckCircle2 size={12} />
+                    <div className="col-span-2 md:col-span-1 bg-emerald-50/30 px-2 sm:px-3.5 py-1.5 rounded-xl border border-emerald-100/60 flex items-center gap-1.5 sm:gap-2 shadow-sm select-none">
+                      <div className="w-5 h-5 sm:w-6.5 sm:h-6.5 bg-emerald-100/60 text-emerald-700 rounded-md flex items-center justify-center shrink-0">
+                        <CheckCircle2 size={11} />
                       </div>
-                      <div className="flex items-center justify-between flex-1">
-                        <span className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider">Sudah Unggah</span>
-                        <span className="text-base font-black text-emerald-800">{submitted}</span>
+                      <div className="flex items-center justify-between flex-1 min-w-0">
+                        <span className="text-[8.5px] sm:text-[9px] font-bold text-emerald-600 uppercase tracking-wider truncate">
+                          <span className="sm:hidden">Sudah</span>
+                          <span className="hidden sm:inline">Sudah Unggah</span>
+                        </span>
+                        <span className="text-sm sm:text-base font-black text-emerald-800">{submitted}</span>
                       </div>
                     </div>
 
                     {/* Belum Unggah */}
-                    <div className="bg-amber-50/30 px-3.5 py-1.5 rounded-xl border border-amber-150 flex items-center gap-2 shadow-sm select-none">
-                      <div className="w-6.5 h-6.5 bg-amber-100/60 text-amber-700 rounded-md flex items-center justify-center shrink-0">
-                        <AlertCircle size={12} />
+                    <div className="col-span-2 md:col-span-1 bg-amber-50/30 px-2 sm:px-3.5 py-1.5 rounded-xl border border-amber-150 flex items-center gap-1.5 sm:gap-2 shadow-sm select-none">
+                      <div className="w-5 h-5 sm:w-6.5 sm:h-6.5 bg-amber-100/60 text-amber-700 rounded-md flex items-center justify-center shrink-0">
+                        <AlertCircle size={11} />
                       </div>
-                      <div className="flex items-center justify-between flex-1">
-                        <span className="text-[9px] font-bold text-amber-600 uppercase tracking-wider">Belum Unggah</span>
-                        <span className="text-base font-black text-amber-800">{unsubmitted}</span>
+                      <div className="flex items-center justify-between flex-1 min-w-0">
+                        <span className="text-[8.5px] sm:text-[9px] font-bold text-amber-600 uppercase tracking-wider truncate">
+                          <span className="sm:hidden">Belum</span>
+                          <span className="hidden sm:inline">Belum Unggah</span>
+                        </span>
+                        <span className="text-sm sm:text-base font-black text-amber-800">{unsubmitted}</span>
                       </div>
                     </div>
 
                     {/* Checkbox Filter */}
                     <div
                       onClick={() => setShowUnsubmittedOnly(!showUnsubmittedOnly)}
-                      className="bg-white px-3.5 py-1.5 rounded-xl border border-slate-200/60 hover:border-slate-300 flex items-center justify-between shadow-sm select-none cursor-pointer hover:bg-slate-50/50 transition-all"
+                      className="col-span-3 md:col-span-1 bg-white px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200/60 hover:border-slate-300 flex items-center justify-between gap-1.5 shadow-sm select-none cursor-pointer hover:bg-slate-50/50 transition-all"
                     >
-                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Tampilkan Belum Upload</span>
-                      <div className={`w-4.5 h-4.5 rounded border flex items-center justify-center transition-all ${
+                      <span className="text-[8.5px] sm:text-[9px] font-bold text-slate-500 uppercase tracking-wider truncate">
+                        <span className="sm:hidden">Belum Upload</span>
+                        <span className="hidden sm:inline">Tampilkan Belum Upload</span>
+                      </span>
+                      <div className={`w-4 h-4 sm:w-4.5 sm:h-4.5 rounded border flex items-center justify-center shrink-0 transition-all ${
                         showUnsubmittedOnly ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300 bg-white'
                       }`}>
                         {showUnsubmittedOnly && <Check size={10} strokeWidth={3} />}
@@ -4791,13 +5197,13 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                     {isSupervisor && modalType === 'upload' ? (
                       <button
                         onClick={() => handleConsolidateSubordinatesDocs(false)}
-                        className={`bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 px-3.5 py-1.5 rounded-xl flex items-center justify-center gap-1.5 shadow-md active:scale-[0.98] transition-all font-bold text-[9px] uppercase tracking-wider cursor-pointer`}
+                        className={`col-span-3 md:col-span-1 bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 px-2.5 sm:px-3.5 py-1.5 rounded-xl flex items-center justify-center gap-1.5 shadow-md active:scale-[0.98] transition-all font-bold text-[9px] uppercase tracking-wider cursor-pointer`}
                       >
                         <Upload size={12} />
                         Tarik Berkas Tim
                       </button>
                     ) : (
-                      <div className="bg-slate-50/30 px-3.5 py-1.5 rounded-xl border border-dashed border-slate-200 flex items-center justify-center select-none text-[8px] font-bold text-slate-400 uppercase tracking-wider">
+                      <div className="col-span-3 md:col-span-1 bg-slate-50/30 px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-dashed border-slate-200 flex items-center justify-center select-none text-[8px] font-bold text-slate-400 uppercase tracking-wider">
                         Konsolidasi SKP
                       </div>
                     )}
@@ -4805,8 +5211,152 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                 );
               })()}
 
-              {/* Staff SKP List Table */}
-              <div className="rounded-2xl border border-slate-100 shadow-sm overflow-hidden bg-white">
+              {isMobileView ? (
+              /* Mobile Staff SKP Cards (< md): File tampil sebagai ikon klik untuk lihat agar Aksi selalu terlihat */
+              <div className="space-y-2.5">
+                {filteredModalStaff.length === 0 ? (
+                  <div className="p-6 text-center text-slate-400 text-xs italic bg-white rounded-2xl border border-slate-100">
+                    Tidak ada pegawai yang ditemukan.
+                  </div>
+                ) : (
+                  filteredModalStaff.map((row, idx) => {
+                    let matchingDocs: Array<{ docId: number; docName: string; docPath: string; updatedAt: string; is_private?: boolean; uploaded_by?: number }> = [];
+                    if (modalType === 'perencanaan' && row.perencanaanDocName) {
+                      matchingDocs.push({
+                        docId: row.perencanaanDocId!,
+                        docName: row.perencanaanDocName,
+                        docPath: row.perencanaanDocPath!,
+                        updatedAt: row.perencanaanUpdatedAt ? new Date(row.perencanaanUpdatedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '',
+                        is_private: (row as any).perencanaanIsPrivate ?? false,
+                        uploaded_by: (row as any).perencanaanUploadedBy ?? 0
+                      });
+                    } else if (modalType === 'penilaian' && row.penilaianDocName) {
+                      matchingDocs.push({
+                        docId: row.penilaianDocId!,
+                        docName: row.penilaianDocName,
+                        docPath: row.penilaianDocPath!,
+                        updatedAt: row.penilaianUpdatedAt ? new Date(row.penilaianUpdatedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '',
+                        is_private: (row as any).penilaianIsPrivate ?? false,
+                        uploaded_by: (row as any).penilaianUploadedBy ?? 0
+                      });
+                    } else if (modalType === 'upload') {
+                      const foundDocs = row.pendukungList?.filter((p: any) => matchPendukungDoc(p, modalMonth, modalButirSkp)) || [];
+                      const uniqueMap = new Map<number, any>();
+                      foundDocs.forEach((p: any) => { if (p.docId && !uniqueMap.has(p.docId)) uniqueMap.set(p.docId, p); });
+                      matchingDocs = Array.from(uniqueMap.values()).map((p: any) => ({
+                        docId: p.docId,
+                        docName: p.docName,
+                        docPath: p.docPath,
+                        updatedAt: p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '',
+                        is_private: p.isPrivate ?? p.is_private ?? false,
+                        uploaded_by: p.uploadedBy ?? p.uploaded_by ?? 0
+                      })).filter((d: any) => d.docName);
+                    }
+
+                    const isFilesExpanded = expandedMobileFilePegawaiIds.has(row.pegawaiId);
+
+                    return (
+                      <div key={`mob-modal-staff-${row.pegawaiId}`} className="bg-white rounded-2xl border border-slate-200/80 p-3 shadow-xs space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-extrabold text-slate-800 truncate">
+                              {idx + 1}. {row.namaPegawai}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-bold uppercase truncate">
+                              {row.jabatan}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {matchingDocs.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedMobileFilePegawaiIds(prev => {
+                                    const next = new Set(prev);
+                                    if (next.has(row.pegawaiId)) next.delete(row.pegawaiId);
+                                    else next.add(row.pegawaiId);
+                                    return next;
+                                  });
+                                }}
+                                className={`relative w-7 h-7 rounded-lg flex items-center justify-center border transition-all cursor-pointer ${
+                                  isFilesExpanded
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                }`}
+                                title={`Lihat ${matchingDocs.length} berkas`}
+                              >
+                                <FileText size={14} />
+                                <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
+                                  {matchingDocs.length}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="px-1.5 py-0.5 bg-amber-50 text-amber-700 text-[9px] font-bold rounded-md">
+                                Kosong
+                              </span>
+                            )}
+                            <label
+                              className="w-7 h-7 rounded-full bg-indigo-500 hover:bg-indigo-600 text-white flex items-center justify-center shadow-xs cursor-pointer"
+                              title="Unggah File Baru"
+                            >
+                              <Plus size={13} />
+                              <input
+                                type="file"
+                                multiple
+                                className="hidden"
+                                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,image/*,.zip,.rar,.7z"
+                                onChange={(e) => handleLocalSkpUpload(e, row.pegawaiId)}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => openLibPicker(row.pegawaiId)}
+                              className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-950 text-white flex items-center justify-center shadow-xs cursor-pointer"
+                              title="Pilih dari Perpustakaan"
+                            >
+                              <FolderOpen size={12} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isFilesExpanded && matchingDocs.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                            {matchingDocs.map((doc) => (
+                              <div
+                                key={doc.docId}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50/60 border border-indigo-100"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewDocument(doc.docPath, doc.docName, doc.is_private, doc.uploaded_by)}
+                                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                                  title={doc.docName}
+                                >
+                                  <FileText size={13} className="text-indigo-600 shrink-0" />
+                                  <span className="text-[11px] font-bold text-indigo-900 break-words leading-snug">
+                                    {doc.docName}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeSkpDocument(row.pegawaiId, doc.docId, doc.docName)}
+                                  className="p-1 text-rose-500 hover:bg-rose-100 rounded-lg shrink-0 cursor-pointer"
+                                  title={`Hapus ${doc.docName}`}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              ) : (
+              /* Staff SKP List Table (>= md) */
+              <div className="rounded-2xl border border-slate-100 shadow-sm overflow-x-auto bg-white">
                 <table className="w-full text-xs text-left">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-100 select-none text-[9px] font-black text-slate-400 uppercase tracking-widest">
@@ -4973,27 +5523,29 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
 
             {/* Modal Footer */}
-            <div className={`p-4 bg-ppm-slate ${theme1TextColor} border-t border-slate-100/10 flex items-center justify-between shrink-0`}>
-              <span className="text-[11px] opacity-75 font-bold">
+            <div className={`p-3 sm:p-4 bg-ppm-slate ${theme1TextColor} border-t border-slate-100/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0`}>
+              <span className="text-[10px] sm:text-[11px] opacity-75 font-bold truncate">
                 * Halaman dibatasi khusus internal {getBidangName(selectedBidangId)}
               </span>
               <button
                 onClick={() => setIsPerencanaanModalOpen(false)}
-                className={`px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 active:scale-95 transition-all cursor-pointer`}
+                className={`w-full sm:w-auto px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider bg-ppm-slate-light ${theme2TextColor === 'text-slate-900' ? 'text-slate-900' : 'text-white'} hover:brightness-95 active:scale-95 transition-all cursor-pointer shrink-0`}
               >
                 Selesai & Simpan
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* SUB-MODAL DOKUMEN LIBRARY PICKER */}
-      {isLibPickerOpen && pickerTargetPegawaiId && (
-        <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-50 p-4">
+      {isLibPickerOpen && pickerTargetPegawaiId && createPortal(
+        <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-[9960] p-4">
           <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden border border-slate-100 flex flex-col max-h-[75vh]">
 
             {/* Header */}
@@ -5166,12 +5718,13 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Document Delete Confirmation Modal */}
       {confirmDeleteDoc && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-300">
+        <div className="fixed inset-0 z-[9970] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-300">
           <div className="bg-white rounded-[2.5rem] p-8 max-w-md w-full shadow-2xl border border-slate-100 animate-in zoom-in-95 duration-300">
             <div className="flex flex-col items-center text-center space-y-6">
               <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center shadow-inner">

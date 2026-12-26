@@ -180,7 +180,7 @@ export default function InboxDetailPanel({
     }
 
     return (
-        <div className="flex-1 flex flex-col min-w-0 bg-white">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-white">
             {/* Mobile Header / Back to List Button */}
             <div className="p-4 border-b border-slate-100 flex items-center md:hidden bg-slate-50 shrink-0">
                 <button
