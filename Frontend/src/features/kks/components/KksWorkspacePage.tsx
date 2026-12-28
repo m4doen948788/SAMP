@@ -80,7 +80,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
   // Upload modal state
   const [activeIndForUpload, setActiveIndForUpload] = useState<KksIndikator | null>(null);
-  const [uploadTahunDokumen, setUploadTahunDokumen] = useState<number>(docYears[0]);
+  const [uploadTahunList, setUploadTahunList] = useState<number[]>([docYears[0]]);
   const [uploadTipe, setUploadTipe] = useState<'file' | 'link'>('file');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadLinkUrl, setUploadLinkUrl] = useState('');
@@ -136,6 +136,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
     return false;
   };
 
+  const getPengampuShortName = (ind: KksIndikator) => {
+    if (ind.instansi_pengampu_id) {
+      const found = instansiList.find(i => Number(i.id) === Number(ind.instansi_pengampu_id));
+      if (found?.singkatan) return found.singkatan;
+    }
+    return ind.instansi_pengampu_nama || 'Pengampu OPD';
+  };
+
   // Helper untuk mendapatkan daftar nama OPD crosscutting
   const getCrosscuttingNames = (idsStr?: string | null) => {
     if (!idsStr) return [];
@@ -165,7 +173,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
   useEffect(() => {
     const fetchTatanan = async () => {
       try {
-        const res = await kksApi.getTatananList(selectedTahun);
+        const res = await kksApi.getTatananList(selectedTahun, user?.instansi_id);
         if (res.success && res.data && res.data.length > 0) {
           setTatananList(res.data);
           
@@ -189,7 +197,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       }
     };
     fetchTatanan();
-  }, [selectedTahun, initialTatananId]);
+  }, [selectedTahun, initialTatananId, user?.instansi_id]);
 
   // Sinkronisasi activeTatananId saat initialTatananId berubah dari navigasi luar
   useEffect(() => {
@@ -246,7 +254,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
   // Lock body scroll when any modal is open to prevent background scrolling (scroll chaining)
   useEffect(() => {
-    const isAnyModalOpen = Boolean(infoIndikator || isEditingIndikator || activeIndForUpload || activeIndForVerif || activeIndForCatatan);
+    const isAnyModalOpen = Boolean(infoIndikator || isEditingIndikator || activeIndForUpload || activeIndForVerif || activeIndForCatatan || libraryPicker || viewingDoc);
     if (isAnyModalOpen) {
       const originalOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -254,7 +262,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         document.body.style.overflow = originalOverflow;
       };
     }
-  }, [infoIndikator, isEditingIndikator, activeIndForUpload, activeIndForVerif, activeIndForCatatan]);
+  }, [infoIndikator, isEditingIndikator, activeIndForUpload, activeIndForVerif, activeIndForCatatan, libraryPicker, viewingDoc]);
 
   // 4a. Handle Skor Provinsi Change
   const handleSaveSkorProvinsi = async (ind: KksIndikator, skor: number | null) => {
@@ -430,27 +438,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       if (res.success) {
         showToast('success', 'Rincian indikator, pengampu, dan skala penilaian berhasil diperbarui!');
         setIsEditingIndikator(false);
-        
-        // Perbarui objek infoIndikator yang sedang terbuka
-        setInfoIndikator({
-          ...infoIndikator,
-          nomor_indikator: editNomor,
-          nama_indikator: editNama,
-          definisi_operasional: editDO,
-          sumber_data: editSumberData,
-          bukti_dukung_dibutuhkan: editBukti,
-          instansi_pengampu_id: editOpdId,
-          instansi_pengampu_nama: selectedOpd ? (selectedOpd.singkatan || selectedOpd.instansi) : infoIndikator.instansi_pengampu_nama,
-          crosscutting_instansi_ids: crosscuttingStr,
-          kriteria_skala: editKriteriaList.filter(k => k.kriteria && k.kriteria.trim().length > 0).map((k, idx) => ({
-            id: idx + 1,
-            indikator_id: infoIndikator.id,
-            skor: k.skor,
-            kriteria: k.kriteria,
-            urutan: idx + 1
-          }))
-        });
-
+        setInfoIndikator(null);
         fetchIndicators();
       } else {
         showToast('error', res.message || 'Gagal menyimpan perubahan indikator');
@@ -499,10 +487,12 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
     setIsUploading(true);
     try {
+      const targetYears = uploadTahunList.length > 0 ? uploadTahunList : [docYears[0]];
       const formData = new FormData();
       formData.append('penilaian_id', String(penilaianId));
       formData.append('tipe_sumber', uploadTipe === 'file' ? 'file_upload' : 'link_url');
-      formData.append('tahun_dokumen', String(uploadTahunDokumen));
+      formData.append('tahun_dokumen', String(targetYears[0]));
+      formData.append('tahun_dokumen_list', JSON.stringify(targetYears));
       formData.append('nama_berkas', uploadNamaBerkas);
       formData.append('keterangan', uploadKeterangan);
 
@@ -514,7 +504,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
       const res = await kksApi.uploadBuktiDukung(formData);
       if (res.success) {
-        showToast('success', `Bukti dukung tahun ${uploadTahunDokumen} berhasil diunggah!`);
+        showToast('success', `Bukti dukung tahun ${targetYears.join(' & ')} berhasil diunggah!`);
         setActiveIndForUpload(null);
         setUploadFile(null);
         setUploadLinkUrl('');
@@ -648,39 +638,50 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       )}
 
       {/* 1. HORIZONTAL PILLS FOR TATANAN */}
-      <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-xs">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="bg-white rounded-2xl p-2 border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-1.5 xl:justify-between overflow-x-auto no-scrollbar">
           <button
             onClick={() => handleSelectTatanan(null)}
-            className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-[13px] font-bold shrink-0 transition-all cursor-pointer ${
               activeTatananId === null
-                ? 'bg-slate-900 text-white shadow-md'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                ? 'bg-emerald-700 text-white shadow-sm shadow-emerald-700/20 font-black'
+                : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
             }`}
           >
             Semua Tatanan
           </button>
 
-          {tatananList.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => handleSelectTatanan(t.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-black shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTatananId === t.id
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <span>{t.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${t.nomor_tatanan}`}</span>
-              {t.total_indikator !== undefined && (
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                  activeTatananId === t.id ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-200 text-slate-700'
-                }`}>
-                  {t.total_indikator}
-                </span>
-              )}
-            </button>
-          ))}
+          {tatananList.map((t) => {
+            const hasMyTask = isAuthenticated && Boolean(user?.instansi_id) && Number(t.total_tugas_opd || 0) > 0;
+            return (
+              <button
+                key={t.id}
+                onClick={() => handleSelectTatanan(t.id)}
+                title={hasMyTask ? `Ada ${t.total_tugas_opd} indikator tugas pengisian dinas Anda di tatanan ini` : undefined}
+                className={`px-3 py-2 rounded-xl text-[13px] font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTatananId === t.id
+                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20 font-black'
+                    : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+                }`}
+              >
+                {hasMyTask && (
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      activeTatananId === t.id ? 'bg-amber-300' : 'bg-amber-500'
+                    }`}
+                  />
+                )}
+                <span>{t.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${t.nomor_tatanan}`}</span>
+                {t.total_indikator !== undefined && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black ${
+                    activeTatananId === t.id ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-200 text-slate-700'
+                  }`}>
+                    {t.total_indikator}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -694,14 +695,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Cari indikator, nomor, atau kata kunci..."
-              className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:outline-none focus:border-emerald-500"
+              className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[13px] font-medium focus:outline-none focus:border-emerald-500"
             />
           </div>
 
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[13px] font-bold text-slate-700 focus:outline-none cursor-pointer"
           >
             <option value="all">Semua Status</option>
             <option value="belum">Belum Diisi</option>
@@ -710,7 +711,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         </div>
 
         {isAuthenticated && user?.instansi_id && (
-          <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer self-start md:self-auto bg-emerald-50/80 px-3 py-2 rounded-xl border border-emerald-100">
+          <label className="flex items-center gap-2 text-[13px] font-bold text-slate-700 cursor-pointer self-start md:self-auto bg-emerald-50/80 px-3 py-2 rounded-xl border border-emerald-100">
             <input
               type="checkbox"
               checked={onlyMyOpd}
@@ -724,14 +725,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
       {/* 3. TABEL INSTRUMEN PENGISIAN RAMPING */}
       {loading ? (
-        <div className="py-20 text-center text-xs font-bold text-slate-400 bg-white rounded-3xl border border-slate-200">
+        <div className="py-20 text-center text-[13px] font-bold text-slate-400 bg-white rounded-3xl border border-slate-200">
           Memuat butir indikator...
         </div>
       ) : filteredIndicators.length === 0 ? (
         <div className="py-16 text-center bg-white rounded-3xl border border-slate-200 p-8 space-y-2">
           <Layers className="w-10 h-10 text-slate-300 mx-auto" />
-          <h3 className="text-sm font-bold text-slate-700">Tidak ada indikator ditemukan</h3>
-          <p className="text-xs text-slate-400">Coba ubah kata kunci pencarian atau filter tatanan di atas.</p>
+          <h3 className="text-[15px] font-bold text-slate-700">Tidak ada indikator ditemukan</h3>
+          <p className="text-[13px] text-slate-400">Coba ubah kata kunci pencarian atau filter tatanan di atas.</p>
         </div>
       ) : (
         <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
@@ -747,7 +748,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                 <col className="w-64" />
               </colgroup>
               <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-black text-slate-500 uppercase tracking-wider">
+                <tr className="bg-slate-50/80 border-b border-slate-200 text-[11.5px] font-black text-slate-500 uppercase tracking-wider">
                   <th className="py-3.5 px-2 w-14 text-center">No</th>
                   <th className="py-3.5 px-4 w-[300px]">Indikator Penilaian & Pengampu</th>
                   <th className="py-3.5 px-2 w-28 text-center bg-blue-50/40 border-l border-r border-slate-200/70">
@@ -771,7 +772,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                   <th className="py-3.5 px-4 w-64 text-center">Catatan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+              <tbody className="divide-y divide-slate-100 text-[13px]">
                 {filteredIndicators.map((ind) => {
                   const canAccess = checkUserCanAccessDinas(ind);
                   const hasSkorProv = ind.skor_provinsi !== null && ind.skor_provinsi !== undefined;
@@ -789,7 +790,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                       {/* 1. NOMOR INDIKATOR */}
                       <td className="py-4 px-2 text-center align-top">
                         <span 
-                          className="inline-flex items-center justify-center min-w-[2.25rem] px-2 py-1 rounded-xl bg-slate-100 text-slate-800 font-black text-xs border border-slate-200/70 shadow-2xs"
+                          className="inline-flex items-center justify-center min-w-[2.25rem] px-2 py-1 rounded-xl bg-slate-100 text-slate-800 font-black text-[13px] border border-slate-200/70 shadow-2xs"
                           title={`Indikator ${ind.nomor_indikator}`}
                         >
                           {ind.nomor_indikator}
@@ -800,7 +801,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                       <td className="py-4 px-4 align-top space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <h4 
-                            className="text-[13px] md:text-sm font-black text-slate-900 leading-snug tracking-tight break-words line-clamp-3 hover:line-clamp-none transition-all flex-1 cursor-default"
+                            className="text-[13.5px] md:text-[14px] font-medium text-slate-900 leading-snug tracking-tight break-words line-clamp-3 hover:line-clamp-none transition-all flex-1 cursor-default"
                             title={ind.nama_indikator}
                           >
                             {ind.nama_indikator}
@@ -837,11 +838,11 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                         {/* BADGES METADATA */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <span 
-                            className="inline-flex items-center gap-1 font-bold text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 shadow-2xs truncate max-w-[200px]"
+                            className="inline-flex items-center gap-1 font-bold text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 shadow-2xs truncate max-w-[160px]"
                             title={`Dinas Pengampu: ${ind.instansi_pengampu_nama || 'Pengampu OPD'}`}
                           >
                             <Building2 className="w-3 h-3 text-blue-600 shrink-0" />
-                            <span className="truncate">{ind.instansi_pengampu_nama || 'Pengampu OPD'}</span>
+                            <span className="truncate">{getPengampuShortName(ind)}</span>
                           </span>
 
                           {getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 0 && (
@@ -872,7 +873,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             handleSaveSkorProvinsi(ind, val !== '' ? Number(val) : null);
                           }}
                           title={canAccess ? `Skor Provinsi: ${ind.skor_provinsi ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
-                          className={`w-full py-1.5 px-1 rounded-xl text-xs font-black border transition-all text-center shadow-2xs ${
+                          className={`w-full py-1.5 px-1 rounded-xl text-[13px] font-black border transition-all text-center shadow-2xs ${
                             !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
                           }${
                             hasSkorProv
@@ -899,7 +900,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             handleSaveSkorNasional(ind, val !== '' ? Number(val) : null);
                           }}
                           title={canAccess ? `Skor Nasional: ${ind.skor_nasional ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
-                          className={`w-full py-1.5 px-1 rounded-xl text-xs font-black border transition-all text-center shadow-2xs ${
+                          className={`w-full py-1.5 px-1 rounded-xl text-[13px] font-black border transition-all text-center shadow-2xs ${
                             !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
                           }${
                             hasSkorNas
@@ -918,6 +919,44 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
                       {/* 5. DOKUMEN TAHUN 1 (MISAL 2025) */}
                       <td className="py-4 px-3 align-top bg-emerald-50/15 border-r border-slate-200/70 space-y-2">
+                        <div className={buktiYear1.length > 0 ? 'flex items-center justify-between gap-2' : 'flex items-center justify-center gap-2 pt-1'}>
+                          {buktiYear1.length > 0 && (
+                            <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                              {buktiYear1.length} Berkas
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveIndForUpload(ind);
+                                setUploadTahunList([docYears[0]]);
+                                setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[0]})`);
+                              }}
+                              title={`Unggah Dokumen / Tautan Baru (${docYears[0]})`}
+                              aria-label={`Unggah Dokumen Baru (${docYears[0]})`}
+                              className={`bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-emerald-600 transition-all shadow-2xs cursor-pointer flex items-center justify-center ${
+                                buktiYear1.length > 0 ? 'p-1.5 rounded-lg' : 'p-2 rounded-xl hover:scale-105 active:scale-95'
+                              }`}
+                            >
+                              <Plus className={buktiYear1.length > 0 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLibraryPicker({ indicator: ind, tahunDokumen: docYears[0] });
+                              }}
+                              title={`Pilih dari Perpustakaan SAMP / Ruang Tematik KKS (${docYears[0]})`}
+                              aria-label={`Pilih dari Perpustakaan SAMP (${docYears[0]})`}
+                              className={`bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white border border-amber-200 hover:border-amber-600 transition-all shadow-2xs cursor-pointer flex items-center justify-center ${
+                                buktiYear1.length > 0 ? 'p-1.5 rounded-lg' : 'p-2 rounded-xl hover:scale-105 active:scale-95'
+                              }`}
+                            >
+                              <FolderOpen className={buktiYear1.length > 0 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                            </button>
+                          </div>
+                        </div>
+
                         {buktiYear1.length > 0 && (
                           <div className="space-y-1.5">
                             {buktiYear1.map((bukti) => (
@@ -972,37 +1011,48 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             ))}
                           </div>
                         )}
-
-                        <div className="flex items-center justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveIndForUpload(ind);
-                              setUploadTahunDokumen(docYears[0]);
-                              setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[0]})`);
-                            }}
-                            title={`Unggah Dokumen / Tautan Baru (${docYears[0]})`}
-                            aria-label={`Unggah Dokumen Baru (${docYears[0]})`}
-                            className="p-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-emerald-600 transition-all shadow-2xs hover:scale-105 active:scale-95 cursor-pointer flex items-center justify-center"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLibraryPicker({ indicator: ind, tahunDokumen: docYears[0] });
-                            }}
-                            title={`Pilih dari Perpustakaan SAMP / Ruang Tematik KKS (${docYears[0]})`}
-                            aria-label={`Pilih dari Perpustakaan SAMP (${docYears[0]})`}
-                            className="p-2 rounded-xl bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white border border-amber-200 hover:border-amber-600 transition-all shadow-2xs hover:scale-105 active:scale-95 cursor-pointer flex items-center justify-center"
-                          >
-                            <FolderOpen className="w-4 h-4" />
-                          </button>
-                        </div>
                       </td>
 
                       {/* 6. DOKUMEN TAHUN 2 (MISAL 2026) */}
                       <td className="py-4 px-3 align-top bg-teal-50/15 border-r border-slate-200/70 space-y-2">
+                        <div className={buktiYear2.length > 0 ? 'flex items-center justify-between gap-2' : 'flex items-center justify-center gap-2 pt-1'}>
+                          {buktiYear2.length > 0 && (
+                            <span className="text-[11px] font-bold text-teal-800 bg-teal-100/80 px-2 py-0.5 rounded-md">
+                              {buktiYear2.length} Berkas
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveIndForUpload(ind);
+                                setUploadTahunList([docYears[1]]);
+                                setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[1]})`);
+                              }}
+                              title={`Unggah Dokumen / Tautan Baru (${docYears[1]})`}
+                              aria-label={`Unggah Dokumen Baru (${docYears[1]})`}
+                              className={`bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 hover:border-teal-600 transition-all shadow-2xs cursor-pointer flex items-center justify-center ${
+                                buktiYear2.length > 0 ? 'p-1.5 rounded-lg' : 'p-2 rounded-xl hover:scale-105 active:scale-95'
+                              }`}
+                            >
+                              <Plus className={buktiYear2.length > 0 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLibraryPicker({ indicator: ind, tahunDokumen: docYears[1] });
+                              }}
+                              title={`Pilih dari Perpustakaan SAMP / Ruang Tematik KKS (${docYears[1]})`}
+                              aria-label={`Pilih dari Perpustakaan SAMP (${docYears[1]})`}
+                              className={`bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white border border-amber-200 hover:border-amber-600 transition-all shadow-2xs cursor-pointer flex items-center justify-center ${
+                                buktiYear2.length > 0 ? 'p-1.5 rounded-lg' : 'p-2 rounded-xl hover:scale-105 active:scale-95'
+                              }`}
+                            >
+                              <FolderOpen className={buktiYear2.length > 0 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                            </button>
+                          </div>
+                        </div>
+
                         {buktiYear2.length > 0 && (
                           <div className="space-y-1.5">
                             {buktiYear2.map((bukti) => (
@@ -1057,33 +1107,6 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             ))}
                           </div>
                         )}
-
-                        <div className="flex items-center justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveIndForUpload(ind);
-                              setUploadTahunDokumen(docYears[1]);
-                              setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[1]})`);
-                            }}
-                            title={`Unggah Dokumen / Tautan Baru (${docYears[1]})`}
-                            aria-label={`Unggah Dokumen Baru (${docYears[1]})`}
-                            className="p-2 rounded-xl bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 hover:border-teal-600 transition-all shadow-2xs hover:scale-105 active:scale-95 cursor-pointer flex items-center justify-center"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLibraryPicker({ indicator: ind, tahunDokumen: docYears[1] });
-                            }}
-                            title={`Pilih dari Perpustakaan SAMP / Ruang Tematik KKS (${docYears[1]})`}
-                            aria-label={`Pilih dari Perpustakaan SAMP (${docYears[1]})`}
-                            className="p-2 rounded-xl bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white border border-amber-200 hover:border-amber-600 transition-all shadow-2xs hover:scale-105 active:scale-95 cursor-pointer flex items-center justify-center"
-                          >
-                            <FolderOpen className="w-4 h-4" />
-                          </button>
-                        </div>
                       </td>
 
                       {/* 7. CATATAN DINAS (MENGGANTIKAN STATUS & VERIFIKASI) */}
@@ -1095,15 +1118,15 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             title={`Catatan: ${ind.catatan}\n(Klik untuk melihat atau mengedit)`}
                           >
                             <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="text-[10px] font-extrabold text-blue-700 flex items-center gap-1">
-                                <MessageSquare className="w-3 h-3 text-blue-600 shrink-0" />
+                              <span className="text-[13px] font-extrabold text-blue-700 flex items-center gap-1.5">
+                                <MessageSquare className="w-4 h-4 text-blue-600 shrink-0" />
                                 <span>Catatan Dinas</span>
                               </span>
                               {canAccess && (
-                                <Pencil className="w-2.5 h-2.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
+                                <Pencil className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-700 leading-relaxed break-words line-clamp-3 font-medium">
+                            <p className="text-[13px] text-slate-700 leading-relaxed break-words line-clamp-3 font-medium">
                               {ind.catatan}
                             </p>
                           </div>
@@ -1112,10 +1135,10 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                             <button
                               type="button"
                               onClick={() => handleOpenCatatanModal(ind)}
-                              className="w-full py-2 px-2.5 rounded-xl border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-500 hover:text-blue-700 transition-all text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                              className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-600 hover:text-blue-700 transition-all text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                               title="Klik untuk menambahkan catatan dinas"
                             >
-                              <Plus className="w-3.5 h-3.5" />
+                              <Plus className="w-4 h-4" />
                               <span>Tambah Catatan</span>
                             </button>
                           ) : (
@@ -1142,31 +1165,31 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
           >
             {/* Header Modal */}
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3 gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white font-black text-xs">
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-4 shrink-0 bg-white">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-black text-sm">
                     Indikator {infoIndikator.nomor_indikator}
                   </span>
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  <span className="text-[13px] font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-700">
                     {infoIndikator.nama_tatanan}
                   </span>
                 </div>
-                <h3 className="font-black text-slate-900 text-base leading-snug">
+                <h3 className="font-bold text-slate-900 text-xl leading-snug">
                   {infoIndikator.nama_indikator}
                 </h3>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <p className="text-xs text-blue-700 font-bold flex items-center gap-1">
-                    <Building2 className="w-3.5 h-3.5" />
+                  <p className="text-sm text-blue-700 font-bold flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4" />
                     <span>Pengampu: {infoIndikator.instansi_pengampu_nama || 'OPD Terkait'}</span>
                   </p>
 
                   {getCrosscuttingNames(infoIndikator.crosscutting_instansi_ids).length > 0 && (
-                    <p className="text-xs text-indigo-700 font-bold flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5 text-indigo-600" />
+                    <p className="text-sm text-indigo-700 font-bold flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-indigo-600" />
                       <span>Crosscutting: {getCrosscuttingNames(infoIndikator.crosscutting_instansi_ids).join(', ')}</span>
                     </p>
                   )}
@@ -1175,109 +1198,117 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
               <div className="flex items-center gap-2 shrink-0">
                 <button 
+                  type="button"
                   onClick={() => setInfoIndikator(null)}
-                  className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 transition-colors"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            {/* Content Details */}
-            <div className="space-y-4 text-xs">
-              {/* 1. Definisi Operasional */}
-              {infoIndikator.definisi_operasional && (
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1">
-                  <span className="font-black text-slate-800 flex items-center gap-1.5">
-                    <Info className="w-4 h-4 text-blue-600" />
-                    <span>Definisi Operasional:</span>
-                  </span>
-                  <p className="text-slate-700 leading-relaxed font-medium">
-                    {infoIndikator.definisi_operasional}
-                  </p>
-                </div>
-              )}
+            {/* Content Details: 2 Panel */}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* PANEL KIRI: DEFINISI OPERASIONAL, SUMBER DATA, BUKTI DUKUNG */}
+                <div className="lg:col-span-7 space-y-4 text-[15px]">
+                  {/* 1. Definisi Operasional */}
+                  {infoIndikator.definisi_operasional && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1.5">
+                      <span className="font-black text-slate-800 flex items-center gap-1.5">
+                        <Info className="w-4 h-4 text-blue-600" />
+                        <span>Definisi Operasional:</span>
+                      </span>
+                      <p className="text-slate-700 leading-relaxed font-medium">
+                        {infoIndikator.definisi_operasional}
+                      </p>
+                    </div>
+                  )}
 
-              {/* 2. Sumber Data */}
-              {infoIndikator.sumber_data && (
-                <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-1">
-                  <span className="font-black text-blue-900 flex items-center gap-1.5">
-                    <Database className="w-4 h-4 text-blue-700" />
-                    <span>Sumber Data:</span>
-                  </span>
-                  <p className="text-blue-800 leading-relaxed font-medium">
-                    {infoIndikator.sumber_data}
-                  </p>
-                </div>
-              )}
+                  {/* 2. Sumber Data */}
+                  {infoIndikator.sumber_data && (
+                    <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 space-y-1.5">
+                      <span className="font-black text-blue-900 flex items-center gap-1.5">
+                        <Database className="w-4 h-4 text-blue-700" />
+                        <span>Sumber Data:</span>
+                      </span>
+                      <p className="text-blue-800 leading-relaxed font-medium">
+                        {infoIndikator.sumber_data}
+                      </p>
+                    </div>
+                  )}
 
-              {/* 3. Bukti Dukung yang Dibutuhkan */}
-              {infoIndikator.bukti_dukung_dibutuhkan && (
-                <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-1">
-                  <span className="font-black text-amber-900 flex items-center gap-1.5">
-                    <FileText className="w-4 h-4 text-amber-700" />
-                    <span>Bukti Dukung yang Dibutuhkan (Wajib PDF / Link):</span>
-                  </span>
-                  <p className="text-amber-800 leading-relaxed font-medium">
-                    {infoIndikator.bukti_dukung_dibutuhkan}
-                  </p>
+                  {/* 3. Bukti Dukung yang Dibutuhkan */}
+                  {infoIndikator.bukti_dukung_dibutuhkan && (
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-1.5">
+                      <span className="font-black text-amber-900 flex items-center gap-1.5">
+                        <FileText className="w-4 h-4 text-amber-700" />
+                        <span>Bukti Dukung yang Dibutuhkan (Wajib PDF / Link):</span>
+                      </span>
+                      <p className="text-amber-800 leading-relaxed font-medium">
+                        {infoIndikator.bukti_dukung_dibutuhkan}
+                      </p>
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {/* 4. Panduan Skala / Kategori Penilaian */}
-              <div className="space-y-2">
-                <span className="font-black text-slate-800 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Panduan Skala Kriteria Penilaian:</span>
-                </span>
-                
-                <div className="grid grid-cols-1 gap-2">
-                  {infoIndikator.kriteria_skala.map((k) => {
-                    const isProv = infoIndikator.skor_provinsi === k.skor;
-                    const isNas = infoIndikator.skor_nasional === k.skor;
-                    return (
-                      <div
-                        key={k.id}
-                        className={`p-3 rounded-2xl border transition-all flex items-start gap-3 ${
-                          isProv || isNas
-                            ? 'bg-slate-50 border-blue-300 shadow-2xs'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        <span className={`px-2.5 py-1 rounded-xl text-xs font-black shrink-0 ${
-                          isProv || isNas ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-800'
-                        }`}>
-                          {k.skor}
-                        </span>
-                        <div className="flex-1">
-                          <p className="text-xs leading-relaxed font-medium pt-0.5">
-                            {k.kriteria}
-                          </p>
-                          <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                            {isProv && (
-                              <span className="inline-block text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
-                                ✓ Skor Provinsi: {k.skor}
-                              </span>
-                            )}
-                            {isNas && (
-                              <span className="inline-block text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded">
-                                ✓ Skor Nasional: {k.skor}
-                              </span>
+                {/* PANEL KANAN: PANDUAN SKALA KRITERIA PENILAIAN */}
+                <div className="lg:col-span-5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3">
+                  <span className="font-black text-slate-800 text-[15px] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Panduan Skala Kriteria Penilaian:</span>
+                  </span>
+                  
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {infoIndikator.kriteria_skala.map((k) => {
+                      const isProv = infoIndikator.skor_provinsi === k.skor;
+                      const isNas = infoIndikator.skor_nasional === k.skor;
+                      return (
+                        <div
+                          key={k.id}
+                          className={`p-3 rounded-2xl border transition-all flex items-start gap-3 ${
+                            isProv || isNas
+                              ? 'bg-white border-blue-300 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          <span className={`px-3 py-1 rounded-xl text-sm font-black shrink-0 w-14 text-center ${
+                            isProv || isNas ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-800'
+                          }`}>
+                            {k.skor}
+                          </span>
+                          <div className="flex-1">
+                            <p className="text-sm sm:text-[15px] leading-relaxed font-medium pt-0.5">
+                              {k.kriteria}
+                            </p>
+                            {(isProv || isNas) && (
+                              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                {isProv && (
+                                  <span className="inline-block text-xs font-bold text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded">
+                                    ✓ Skor Provinsi: {k.skor}
+                                  </span>
+                                )}
+                                {isNas && (
+                                  <span className="inline-block text-xs font-bold text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded">
+                                    ✓ Skor Nasional: {k.skor}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end px-6 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
               <button
                 type="button"
                 onClick={() => setInfoIndikator(null)}
-                className="px-5 py-2 rounded-xl bg-slate-900 text-white font-black text-xs hover:bg-slate-800"
+                className="px-6 py-2.5 rounded-xl bg-slate-900 text-white font-black text-sm hover:bg-slate-800 transition-colors"
               >
                 Tutup Informasi
               </button>
@@ -1289,166 +1320,187 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       {/* MODAL EDIT RINCIAN INDIKATOR (DEFINISI OPERASIONAL, SUMBER DATA, BUKTI DUKUNG & SKALA) */}
       {infoIndikator && isEditingIndikator && (
         <div 
-          onClick={() => setIsEditingIndikator(false)}
+          onClick={() => {
+            setIsEditingIndikator(false);
+            setInfoIndikator(null);
+          }}
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200 text-xs"
+            className="bg-white rounded-3xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 text-[15px]"
           >
             {/* Header Modal Edit */}
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3 gap-3">
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-4 shrink-0 bg-white">
               <div>
-                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-black text-[10px] uppercase">
+                <span className="px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 font-black text-xs uppercase tracking-wide">
                   Mode Pengaturan Master
                 </span>
-                <h3 className="font-black text-slate-900 text-base mt-1">
+                <h3 className="font-black text-slate-900 text-xl mt-1.5">
                   Edit Indikator Penilaian KKS
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[15px] text-slate-500 mt-0.5">
                   Ubah definisi operasional, sumber data, bukti dukung, dan skala penilaian.
                 </p>
               </div>
 
               <button 
-                onClick={() => setIsEditingIndikator(false)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0"
+                type="button"
+                onClick={() => {
+                  setIsEditingIndikator(false);
+                  setInfoIndikator(null);
+                }}
+                className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveIndikatorEdit} className="space-y-4 font-medium">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-1">
-                  <label className="block font-bold text-slate-700 mb-1">Nomor Indikator *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editNomor}
-                    onChange={(e) => setEditNomor(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-800 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block font-bold text-slate-700 mb-1">Dinas Pengampu (OPD)</label>
-                  <select
-                    value={editOpdId || ''}
-                    onChange={(e) => setEditOpdId(Number(e.target.value) || null)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-800"
-                  >
-                    <option value="">-- Pilih Dinas Pengampu --</option>
-                    {instansiList.map((inst) => (
-                      <option key={inst.id} value={inst.id}>
-                        {inst.singkatan ? `${inst.singkatan} - ${inst.instansi}` : inst.instansi}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+            <form onSubmit={handleSaveIndikatorEdit} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {/* PANEL KIRI: INFORMASI UTAMA & DOKUMEN INDIKATOR */}
+                  <div className="lg:col-span-6 space-y-4 font-medium">
+                    <div className="flex flex-col sm:flex-row gap-4 items-start">
+                      <div className="w-full sm:w-44 shrink-0">
+                        <label className="block text-[15px] font-bold text-slate-800 mb-1.5 whitespace-nowrap">Nomor Indikator *</label>
+                        <input
+                          type="text"
+                          required
+                          value={editNomor}
+                          onChange={(e) => setEditNomor(e.target.value)}
+                          className="w-full h-[46px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] font-bold text-slate-800 focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                        />
+                      </div>
+                      <div className="w-full flex-1 min-w-0">
+                        <label className="block text-[15px] font-bold text-slate-800 mb-1.5 whitespace-nowrap">Dinas Pengampu (OPD)</label>
+                        <select
+                          value={editOpdId || ''}
+                          onChange={(e) => setEditOpdId(Number(e.target.value) || null)}
+                          className="w-full h-[46px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] font-bold text-slate-800 focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                        >
+                          <option value="">-- Pilih Dinas Pengampu --</option>
+                          {instansiList.map((inst) => (
+                            <option key={inst.id} value={inst.id}>
+                              {inst.singkatan ? `${inst.singkatan} - ${inst.instansi}` : inst.instansi}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-              {/* DROPDOWN CROSSCUTTING DINAS */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>Crosscutting Dinas (Dinas Terkait / Lintas Sektor)</span>
-                  <span className="text-[10px] text-slate-400 font-normal">Bisa pilih beberapa dinas pendukung</span>
-                </label>
-                <CrosscuttingSelect
-                  instansiList={instansiList}
-                  selectedIds={editCrosscuttingIds}
-                  onChange={setEditCrosscuttingIds}
-                  pengampuId={editOpdId}
-                  placeholder="Pilih satu atau beberapa dinas crosscutting..."
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Nama Indikator *</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={editNama}
-                  onChange={(e) => setEditNama(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Definisi Operasional</label>
-                <textarea
-                  rows={3}
-                  value={editDO}
-                  onChange={(e) => setEditDO(e.target.value)}
-                  placeholder="Ketik definisi operasional..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Sumber Data</label>
-                <textarea
-                  rows={2}
-                  value={editSumberData}
-                  onChange={(e) => setEditSumberData(e.target.value)}
-                  placeholder="Contoh: Aplikasi MPDN Kemenkes / Laporan Resmi Dinas Kesehatan..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Bukti Dukung yang Dibutuhkan</label>
-                <textarea
-                  rows={2}
-                  value={editBukti}
-                  onChange={(e) => setEditBukti(e.target.value)}
-                  placeholder="Contoh: SK Tim, Laporan Monev dengan timestamp, tangkapan layar sistem..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              {/* EDITOR SKALA KATEGORI / PENILAIAN */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <label className="block font-black text-slate-800">
-                    Panduan Skala Penilaian & Kriteria Capaian
-                  </label>
-                  <span className="text-[10px] text-slate-400">Sesuaikan deskripsi untuk tiap level skor</span>
-                </div>
-
-                <div className="space-y-2">
-                  {editKriteriaList.map((item, idx) => (
-                    <div key={item.skor} className="flex items-start gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
-                      <span className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-black text-xs shrink-0 w-14 text-center mt-0.5">
-                        {item.skor}
-                      </span>
-                      <textarea
-                        rows={2}
-                        value={item.kriteria}
-                        onChange={(e) => {
-                          const updated = [...editKriteriaList];
-                          updated[idx].kriteria = e.target.value;
-                          setEditKriteriaList(updated);
-                        }}
-                        placeholder={`Kriteria jika capaian bernilai ${item.skor}...`}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+                    {/* DROPDOWN CROSSCUTTING DINAS */}
+                    <div>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1.5">
+                        <label className="text-[15px] font-bold text-slate-800">
+                          Crosscutting Dinas (Lintas Sektor)
+                        </label>
+                        <span className="text-[13px] text-slate-400 font-normal">Bisa pilih beberapa dinas pendukung</span>
+                      </div>
+                      <CrosscuttingSelect
+                        instansiList={instansiList}
+                        selectedIds={editCrosscuttingIds}
+                        onChange={setEditCrosscuttingIds}
+                        pengampuId={editOpdId}
+                        placeholder="Pilih satu atau beberapa dinas crosscutting..."
                       />
                     </div>
-                  ))}
+
+                    <div>
+                      <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Nama Indikator *</label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={editNama}
+                        onChange={(e) => setEditNama(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] text-slate-800 leading-relaxed focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Definisi Operasional</label>
+                      <textarea
+                        rows={4}
+                        value={editDO}
+                        onChange={(e) => setEditDO(e.target.value)}
+                        placeholder="Ketik definisi operasional..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] text-slate-800 leading-relaxed focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Sumber Data</label>
+                      <textarea
+                        rows={2}
+                        value={editSumberData}
+                        onChange={(e) => setEditSumberData(e.target.value)}
+                        placeholder="Contoh: Aplikasi MPDN Kemenkes / Laporan Resmi Dinas Kesehatan..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] text-slate-800 leading-relaxed focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Bukti Dukung yang Dibutuhkan</label>
+                      <textarea
+                        rows={3}
+                        value={editBukti}
+                        onChange={(e) => setEditBukti(e.target.value)}
+                        placeholder="Contoh: SK Tim, Laporan Monev dengan timestamp, tangkapan layar sistem..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[15px] text-slate-800 leading-relaxed focus:bg-white focus:outline-none focus:border-amber-500 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  {/* PANEL KANAN: EDITOR SKALA KATEGORI / PENILAIAN */}
+                  <div className="lg:col-span-6 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-5 space-y-3.5">
+                    <div>
+                      <label className="block text-base font-black text-slate-800">
+                        Panduan Skala Penilaian & Kriteria Capaian
+                      </label>
+                      <p className="text-[13px] text-slate-500 mt-0.5">
+                        Sesuaikan deskripsi kriteria untuk setiap level skor.
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      {editKriteriaList.map((item, idx) => (
+                        <div key={item.skor} className="flex items-start gap-3 bg-white p-3 rounded-xl border border-slate-200/90 shadow-2xs">
+                          <span className="px-3 py-2 rounded-lg bg-emerald-600 text-white font-black text-[15px] shrink-0 w-14 text-center">
+                            {item.skor}
+                          </span>
+                          <textarea
+                            rows={3}
+                            value={item.kriteria}
+                            onChange={(e) => {
+                              const updated = [...editKriteriaList];
+                              updated[idx].kriteria = e.target.value;
+                              setEditKriteriaList(updated);
+                            }}
+                            placeholder={`Kriteria jika capaian bernilai ${item.skor}...`}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-50/70 border border-slate-200 text-[15px] text-slate-800 leading-relaxed focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsEditingIndikator(false)}
-                  className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100"
+                  onClick={() => {
+                    setIsEditingIndikator(false);
+                    setInfoIndikator(null);
+                  }}
+                  className="px-5 py-2.5 rounded-xl text-[15px] font-bold text-slate-600 hover:bg-slate-200/70 transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingIndEdit}
-                  className="px-5 py-2 rounded-xl bg-amber-600 text-white hover:bg-amber-700 font-black shadow-md shadow-amber-600/20 disabled:opacity-50"
+                  className="px-6 py-2.5 rounded-xl bg-amber-600 text-white hover:bg-amber-700 text-[15px] font-black shadow-md shadow-amber-600/20 disabled:opacity-50 transition-all"
                 >
                   {isSavingIndEdit ? 'Menyimpan...' : 'Simpan Pembaruan Indikator'}
                 </button>
@@ -1461,130 +1513,155 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       {/* MODAL UPLOAD BUKTI DUKUNG DENGAN PILIHAN TAHUN DOKUMEN & ANTI-DUPLIKASI HASH */}
       {activeIndForUpload && (
         <div 
-          onClick={() => setActiveIndForUpload(null)}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-black text-slate-900 text-sm">Unggah Bukti Dukung KKS</h3>
-                <p className="text-[11px] text-slate-500">Indikator: {activeIndForUpload.nomor_indikator} - {activeIndForUpload.nama_indikator}</p>
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-4 shrink-0 bg-white">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white font-black text-xs">
+                    Indikator {activeIndForUpload.nomor_indikator}
+                  </span>
+                  <h3 className="font-black text-slate-900 text-xl">Unggah Bukti Dukung KKS</h3>
+                </div>
+                <p className="text-[15px] text-slate-600 font-medium leading-snug line-clamp-2">
+                  {activeIndForUpload.nama_indikator}
+                </p>
               </div>
               <button 
+                type="button"
                 onClick={() => setActiveIndForUpload(null)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center"
+                className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleUploadBukti} className="space-y-4">
-              {/* Pilihan Tahun Dokumen (2025 atau 2026) */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Tahun Dokumen Evaluasi
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {docYears.map((yr) => (
-                    <button
-                      key={yr}
-                      type="button"
-                      onClick={() => setUploadTahunDokumen(yr)}
-                      className={`py-2 px-3 rounded-xl border text-xs font-black transition-all ${
-                        uploadTahunDokumen === yr
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      Dokumen Tahun {yr}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Tipe Sumber Switcher (PDF vs Link URL) */}
-              <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setUploadTipe('file')}
-                  className={`py-1.5 rounded-lg transition-all ${uploadTipe === 'file' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600'}`}
-                >
-                  File Berkas PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUploadTipe('link')}
-                  className={`py-1.5 rounded-lg transition-all ${uploadTipe === 'link' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600'}`}
-                >
-                  Tautan Link / Aplikasi
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Nama / Keterangan Berkas</label>
-                <input
-                  type="text"
-                  required
-                  value={uploadNamaBerkas}
-                  onChange={(e) => setUploadNamaBerkas(e.target.value)}
-                  placeholder="Contoh: SK Tim Pembina 2025.pdf / Laporan Monev Dinkes"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {uploadTipe === 'file' ? (
+            <form onSubmit={handleUploadBukti} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-5 text-[15px]">
+                {/* Pilihan Tahun Dokumen (2025, 2026, atau keduanya) */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Pilih File PDF Dokumen (<span className="text-emerald-700 font-black">Khusus .PDF</span>)
-                  </label>
-                  <input
-                    type="file"
-                    required
-                    accept=".pdf,application/pdf"
-                    onChange={(e) => setUploadFile(e.target.files ? e.target.files[0] : null)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium cursor-pointer file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-100 file:text-emerald-800"
-                  />
-                  
-                  {/* Anti-Duplikasi Hash Notice */}
-                  <div className="mt-2 p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-800 flex items-start gap-2">
-                    <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold">Proteksi Hash Anti-Duplikasi SAMP:</span>
-                      <p className="text-[10px] text-blue-700 mt-0.5">
-                        Sistem secara otomatis menghitung hash file untuk mencegah pengunggahan dokumen yang sama. File identik akan ditolak sistem.
-                      </p>
-                    </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                    <label className="block text-[15px] font-bold text-slate-800">
+                      Tahun Dokumen Evaluasi
+                    </label>
+                    <span className="text-[13px] text-slate-400 font-medium">
+                      Bisa pilih satu atau kedua tahun
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    {docYears.map((yr) => {
+                      const isSelected = uploadTahunList.includes(yr);
+                      return (
+                        <button
+                          key={yr}
+                          type="button"
+                          onClick={() => {
+                            setUploadTahunList((prev) => {
+                              if (prev.includes(yr)) {
+                                return prev.length > 1 ? prev.filter((y) => y !== yr) : prev;
+                              }
+                              return [...prev, yr].sort((a, b) => a - b);
+                            });
+                          }}
+                          className={`py-3 px-4 rounded-2xl border text-[15px] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <CheckCircle2 className={`w-4 h-4 ${isSelected ? 'text-white' : 'text-slate-300'}`} />
+                          <span>Dokumen Tahun {yr}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ) : (
+
+                {/* Tipe Sumber Switcher (PDF vs Link URL) */}
+                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-2xl text-[15px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setUploadTipe('file')}
+                    className={`py-2.5 rounded-xl transition-all cursor-pointer ${uploadTipe === 'file' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}
+                  >
+                    File Berkas PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadTipe('link')}
+                    className={`py-2.5 rounded-xl transition-all cursor-pointer ${uploadTipe === 'link' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}
+                  >
+                    Tautan Link / Aplikasi
+                  </button>
+                </div>
+
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Alamat Tautan URL (Google Drive / Web Dinas)</label>
+                  <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Nama / Keterangan Berkas</label>
                   <input
-                    type="url"
+                    type="text"
                     required
-                    value={uploadLinkUrl}
-                    onChange={(e) => setUploadLinkUrl(e.target.value)}
-                    placeholder="https://drive.google.com/... atau https://dinkes.magelangkota.go.id"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:outline-none focus:border-emerald-500"
+                    value={uploadNamaBerkas}
+                    onChange={(e) => setUploadNamaBerkas(e.target.value)}
+                    placeholder="Contoh: SK Tim Pembina 2025.pdf / Laporan Monev Dinkes"
+                    className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium text-slate-800 focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
-              )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+                {uploadTipe === 'file' ? (
+                  <div>
+                    <label className="block text-[15px] font-bold text-slate-800 mb-1.5">
+                      Pilih File PDF Dokumen (<span className="text-emerald-700 font-black">Khusus .PDF</span>)
+                    </label>
+                    <input
+                      type="file"
+                      required
+                      accept=".pdf,application/pdf"
+                      onChange={(e) => setUploadFile(e.target.files ? e.target.files[0] : null)}
+                      className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300 hover:border-emerald-400 text-[15px] font-medium text-slate-700 cursor-pointer file:mr-4 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-emerald-100 file:text-emerald-800 hover:file:bg-emerald-200 transition-colors"
+                    />
+                    
+                    {/* Anti-Duplikasi Hash Notice */}
+                    <div className="mt-3 p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-sm text-blue-900 flex items-start gap-2.5">
+                      <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Proteksi Hash Anti-Duplikasi SAMP</span>
+                        <p className="text-[13px] text-blue-700 mt-0.5 leading-relaxed">
+                          Sistem secara otomatis menghitung hash file untuk mencegah pengunggahan dokumen yang sama. File identik akan ditolak sistem.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Alamat Tautan URL (Google Drive / Web Dinas)</label>
+                    <input
+                      type="url"
+                      required
+                      value={uploadLinkUrl}
+                      onChange={(e) => setUploadLinkUrl(e.target.value)}
+                      placeholder="https://drive.google.com/... atau https://dinkes.magelangkota.go.id"
+                      className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium text-slate-800 focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
                 <button
                   type="button"
                   onClick={() => setActiveIndForUpload(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                  className="px-5 py-2.5 rounded-xl text-[15px] font-bold text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isUploading}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-black shadow-md shadow-emerald-600/20 disabled:opacity-50"
+                  className="px-6 py-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-[15px] font-black shadow-md shadow-emerald-600/20 disabled:opacity-50 transition-all cursor-pointer"
                 >
                   {isUploading ? 'Memeriksa & Mengunggah...' : 'Simpan Bukti'}
                 </button>
@@ -1691,33 +1768,33 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3 gap-2">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-lg bg-blue-600 text-white font-black text-xs">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3.5 gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-black text-[13px]">
                     Indikator {activeIndForCatatan.nomor_indikator}
                   </span>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                  <span className="text-[13px] font-bold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
                     {activeIndForCatatan.instansi_pengampu_nama || 'Pengampu OPD'}
                   </span>
                 </div>
-                <h3 className="font-black text-slate-900 text-sm leading-snug break-words" title={activeIndForCatatan.nama_indikator}>
+                <h3 className="font-bold text-slate-900 text-base leading-snug break-words" title={activeIndForCatatan.nama_indikator}>
                   {activeIndForCatatan.nama_indikator}
                 </h3>
               </div>
               <button 
                 onClick={() => setActiveIndForCatatan(null)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 cursor-pointer"
+                className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveCatatan} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveCatatan} className="space-y-4 text-[15px]">
               <div>
-                <label className="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                <label className="block font-bold text-slate-800 mb-1.5 flex flex-wrap items-center justify-between gap-1">
                   <span>Catatan Pemenuhan Indikator</span>
-                  <span className="text-[10px] text-slate-400 font-normal">
+                  <span className="text-xs text-slate-400 font-normal">
                     {checkUserCanAccessDinas(activeIndForCatatan) ? 'Dapat diedit oleh personil dinas' : 'Mode Baca (Hanya dinas pengampu/terkait)'}
                   </span>
                 </label>
@@ -1727,14 +1804,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                   onChange={(e) => setCatatanText(e.target.value)}
                   disabled={!checkUserCanAccessDinas(activeIndForCatatan)}
                   placeholder="Tuliskan catatan, progres, atau kendala terkait pemenuhan bukti dukung indikator ini..."
-                  className={`w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 font-medium leading-relaxed focus:outline-none focus:border-blue-500 ${
+                  className={`w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium leading-relaxed focus:bg-white focus:outline-none focus:border-blue-500 ${
                     !checkUserCanAccessDinas(activeIndForCatatan) ? 'opacity-80 bg-slate-100 cursor-not-allowed' : ''
                   }`}
                 />
               </div>
 
               {!checkUserCanAccessDinas(activeIndForCatatan) && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-start gap-2">
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[13px] flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
                     Hak akses pengisian/pengubahan catatan hanya dimiliki oleh semua user di <strong>{activeIndForCatatan.instansi_pengampu_nama || 'dinas pengampu'}</strong> serta Tim Pembina KKS Bapperida.
@@ -1742,11 +1819,11 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setActiveIndForCatatan(null)}
-                  className="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -1754,7 +1831,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                   <button
                     type="submit"
                     disabled={isSavingCatatan}
-                    className="px-5 py-2 rounded-xl bg-blue-600 text-white hover:bg-blue-700 font-black shadow-md shadow-blue-600/20 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 text-sm font-black shadow-md shadow-blue-600/20 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
                   >
                     {isSavingCatatan ? 'Menyimpan...' : 'Simpan Catatan'}
                   </button>

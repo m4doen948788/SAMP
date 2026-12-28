@@ -31,8 +31,10 @@ export const kksApi = {
   },
 
   // 3. Tatanan List
-  getTatananList: async (tahun = 2026): Promise<{ success: boolean; data: KksTatanan[] }> => {
-    const res = await fetch(`${API_URL}/kks/tatanan?tahun=${tahun}`, {
+  getTatananList: async (tahun = 2026, opdId?: number | null): Promise<{ success: boolean; data: KksTatanan[] }> => {
+    const query = new URLSearchParams({ tahun: String(tahun) });
+    if (opdId) query.append('opd_id', String(opdId));
+    const res = await fetch(`${API_URL}/kks/tatanan?${query.toString()}`, {
       headers: getAuthHeaders(),
     });
     return res.json();

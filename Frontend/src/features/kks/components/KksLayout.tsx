@@ -32,134 +32,126 @@ export const KksLayout: React.FC<Props> = ({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
       {/* TOP HEADER - STICKY BAR */}
-      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-emerald-100 shadow-xs transition-all">
+      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/80 transition-all">
         <div className="w-full px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between min-h-[4.25rem] py-2 gap-4">
+          <div className="flex items-center justify-between h-16 gap-4">
             
-            {/* BRAND LOGO */}
-            <div className="flex items-center gap-3 cursor-pointer shrink-0" onClick={() => setActiveTab('dashboard')}>
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 shrink-0">
-                <HeartPulse className="w-5 h-5 animate-pulse" />
-              </div>
-              <div className="flex flex-col justify-center">
-                <div className="flex items-center gap-2">
-                  <span className="font-black text-base sm:text-lg tracking-tight bg-gradient-to-r from-emerald-800 to-teal-700 bg-clip-text text-transparent whitespace-nowrap">
-                    KABUPATEN SEHAT
-                  </span>
-                  <span className="text-[10px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap border border-emerald-200/60">
-                    KKS {selectedTahun}
-                  </span>
+            {/* BRAND LOGO + BACK TO SAMP */}
+            <div className="flex items-center gap-3 shrink-0">
+              {isAuthenticated && user && onExitToSamp && isSuperadmin && (
+                <button
+                  onClick={onExitToSamp}
+                  title="Kembali ke Dashboard Utama SAMP"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition-colors shrink-0 whitespace-nowrap cursor-pointer border border-slate-200/80"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>SAMP</span>
+                </button>
+              )}
+
+              <div className={`flex items-center gap-3 cursor-pointer shrink-0 ${isAuthenticated && user && onExitToSamp && isSuperadmin ? 'pl-3 border-l border-slate-200' : ''}`} onClick={() => setActiveTab('dashboard')}>
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-xs shrink-0">
+                  <HeartPulse className="w-5 h-5" />
                 </div>
-                <p className="text-[11px] text-slate-500 font-medium whitespace-nowrap leading-tight mt-0.5">
-                  Sistem Evaluasi Mandiri 9 Tatanan & Kelembagaan
-                </p>
+                <div className="flex flex-col justify-center">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[15px] tracking-tight text-slate-900 whitespace-nowrap">
+                      Kabupaten Sehat
+                    </span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/70 whitespace-nowrap">
+                      KKS {selectedTahun === 2026 ? 2027 : selectedTahun}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium whitespace-nowrap leading-tight">
+                    Sistem Evaluasi Mandiri 9 Tatanan & Kelembagaan
+                  </p>
+                </div>
               </div>
             </div>
 
             {/* NAVIGATION TABS (DESKTOP WIDE >= 2XL) */}
-            <nav className="hidden 2xl:flex items-center gap-1.5 bg-slate-100/90 p-1.5 rounded-2xl border border-slate-200/80 shrink-0">
+            <nav className="hidden 2xl:flex items-center gap-1 shrink-0">
               <button
                 onClick={() => setActiveTab('dashboard')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+                className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                   activeTab === 'dashboard'
-                    ? 'bg-white text-emerald-800 shadow-sm border border-emerald-100 font-black'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
                 }`}
               >
-                <BarChart3 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Dashboard Capaian</span>
+                <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'dashboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                <span>Dashboard</span>
               </button>
 
               <button
                 onClick={() => setActiveTab('workspace')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+                className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                   activeTab === 'workspace'
-                    ? 'bg-white text-emerald-800 shadow-sm border border-emerald-100 font-black'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
                 }`}
               >
-                <ClipboardList className="w-4 h-4 text-teal-600 shrink-0" />
+                <ClipboardList className={`w-4 h-4 shrink-0 ${activeTab === 'workspace' ? 'text-emerald-600' : 'text-slate-400'}`} />
                 <span>Instrumen & Pengisian</span>
               </button>
 
               <button
                 onClick={() => setActiveTab('leaderboard')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+                className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                   activeTab === 'leaderboard'
-                    ? 'bg-white text-emerald-800 shadow-sm border border-emerald-100 font-black'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
                 }`}
               >
-                <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <Building2 className={`w-4 h-4 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
                 <span>Kinerja Upload OPD</span>
               </button>
 
               {isSuperadmin && (
                 <button
                   onClick={() => setActiveTab('admin')}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+                  className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                     activeTab === 'admin'
-                      ? 'bg-white text-emerald-800 shadow-sm border border-emerald-100 font-black'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
                   }`}
                 >
-                  <Settings className="w-4 h-4 text-amber-600 shrink-0" />
+                  <Settings className={`w-4 h-4 shrink-0 ${activeTab === 'admin' ? 'text-emerald-600' : 'text-slate-400'}`} />
                   <span>Pengaturan Master</span>
                 </button>
               )}
             </nav>
 
-            {/* RIGHT CONTROLS: TAHUN SWITCHER & AUTH */}
-            <div className="flex items-center gap-2.5 shrink-0">
-              {/* Year Switcher */}
-              <div className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200/70 px-2.5 py-1.5 rounded-xl border border-slate-200 shrink-0 transition-colors">
-                <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <select
-                  value={selectedTahun}
-                  onChange={(e) => setSelectedTahun(Number(e.target.value))}
-                  className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-                >
-                  {availableYears.map(yr => (
-                    <option key={yr} value={yr}>Tahun {yr}</option>
-                  ))}
-                </select>
-              </div>
-
+            {/* RIGHT CONTROLS: AUTH */}
+            <div className="flex items-center gap-3 shrink-0">
               {/* User / Login Button */}
               {isAuthenticated && user ? (
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="hidden lg:flex flex-col text-right leading-tight max-w-[170px]">
-                    <span className="text-xs font-bold text-slate-800 truncate" title={user.nama_lengkap || user.username}>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="hidden lg:flex flex-col justify-center text-right leading-tight max-w-[210px]">
+                    <span className="text-[13px] font-bold text-slate-800 truncate" title={user.nama_lengkap || user.username}>
                       {user.nama_lengkap || user.username}
                     </span>
-                    <span className="text-[10px] font-bold text-emerald-600 truncate">
+                    <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-600 truncate">
                       {user.instansi_singkatan || user.instansi_nama || 'Bapperida'}
                     </span>
                   </div>
 
-                  {onExitToSamp && (
-                    <button
-                      onClick={onExitToSamp}
-                      title="Kembali ke Dashboard Utama SAMP"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold border border-blue-200 transition-colors shrink-0 whitespace-nowrap"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                      <span>Ke SAMP</span>
-                    </button>
-                  )}
-
                   <button
-                    onClick={() => logout()}
+                    onClick={() => {
+                      logout();
+                      setActiveTab('dashboard');
+                    }}
                     title="Keluar"
-                    className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 transition-colors shrink-0"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50/80 hover:bg-rose-100 text-rose-600 border border-rose-200/80 text-[13px] font-bold transition-colors shrink-0 cursor-pointer"
                   >
-                    <LogOut className="w-4 h-4" />
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span>Keluar</span>
                   </button>
                 </div>
               ) : (
                 <button
                   onClick={() => setActiveTab('login')}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 text-xs font-bold shadow-sm shadow-emerald-600/20 transition-all shrink-0 whitespace-nowrap"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-bold shadow-xs transition-all shrink-0 whitespace-nowrap cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>Masuk KKS</span>
@@ -172,43 +164,51 @@ export const KksLayout: React.FC<Props> = ({
       </header>
 
       {/* SUB-NAV STRIP FOR SCREENS < 2XL */}
-      <div className="2xl:hidden flex items-center justify-center bg-white border-b border-slate-200 px-4 py-2 overflow-x-auto text-xs font-bold shadow-xs">
-        <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-2xl border border-slate-200/80">
+      <div className="2xl:hidden flex items-center justify-center bg-white border-b border-slate-200/80 px-4 py-2 overflow-x-auto text-[13px]">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setActiveTab('dashboard')}
             className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
-              activeTab === 'dashboard' ? 'bg-white text-emerald-800 shadow-sm font-black' : 'text-slate-600 hover:text-slate-900'
+              activeTab === 'dashboard'
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
             }`}
           >
-            <BarChart3 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>Dashboard Capaian</span>
+            <BarChart3 className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'dashboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
+            <span>Dashboard</span>
           </button>
           <button
             onClick={() => setActiveTab('workspace')}
             className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
-              activeTab === 'workspace' ? 'bg-white text-emerald-800 shadow-sm font-black' : 'text-slate-600 hover:text-slate-900'
+              activeTab === 'workspace'
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
             }`}
           >
-            <ClipboardList className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <ClipboardList className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'workspace' ? 'text-emerald-600' : 'text-slate-400'}`} />
             <span>Instrumen & Pengisian</span>
           </button>
           <button
             onClick={() => setActiveTab('leaderboard')}
             className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
-              activeTab === 'leaderboard' ? 'bg-white text-emerald-800 shadow-sm font-black' : 'text-slate-600 hover:text-slate-900'
+              activeTab === 'leaderboard'
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
             }`}
           >
-            <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <Building2 className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
             <span>Kinerja Upload OPD</span>
           </button>
           {isSuperadmin && (
             <button
               onClick={() => setActiveTab('admin')}
               className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
-                activeTab === 'admin' ? 'bg-white text-emerald-800 shadow-sm font-black' : 'text-slate-600 hover:text-slate-900'
+                activeTab === 'admin'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
               }`}
             >
-              <Settings className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <Settings className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'admin' ? 'text-emerald-600' : 'text-slate-400'}`} />
               <span>Pengaturan Master</span>
             </button>
           )}
@@ -225,7 +225,7 @@ export const KksLayout: React.FC<Props> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <p>© {new Date().getFullYear()} Tim Pembina Kabupaten Kota Sehat (KKS) Kabupaten Bogor • Bapperida</p>
           <p className="flex items-center gap-1 font-medium text-emerald-700">
-            <Shield className="w-3.5 h-3.5" /> Portal Penilaian Mandiri Berbasis Instrumen 2026
+            <Shield className="w-3.5 h-3.5" /> Portal Penilaian Mandiri Berbasis Instrumen {selectedTahun === 2026 ? 2027 : selectedTahun}
           </p>
         </div>
       </footer>

@@ -47,7 +47,7 @@ const dashboardSearchController = {
                      LEFT JOIN master_tematik t ON dt.tematik_id = t.id
                      WHERE d.is_deleted = 0
                        AND (d.is_private = 0 OR d.is_private IS NULL OR d.uploaded_by = ?)
-                       AND (? = 1 OR pp.instansi_id IS NULL OR pp.instansi_id = ?)
+                       AND (? = 1 OR pp.instansi_id = ?)
                        AND (d.nama_file LIKE ? OR d.nama_asli_unggah LIKE ? OR t.nama LIKE ?)
                      GROUP BY d.id
                      ORDER BY d.uploaded_at DESC
@@ -119,7 +119,7 @@ const dashboardSearchController = {
                      LEFT JOIN master_jabatan j ON pp.jabatan_id = j.id
                      LEFT JOIN master_bidang_instansi b ON pp.bidang_id = b.id
                      WHERE pp.is_active = 1
-                       AND (? = 1 OR pp.instansi_id IS NULL OR pp.instansi_id = ?)
+                       AND (? = 1 OR pp.instansi_id = ?)
                        AND (pp.nama_lengkap LIKE ? OR pp.nama LIKE ? OR pp.nip LIKE ? OR j.jabatan LIKE ? OR b.nama_bidang LIKE ?)
                      ORDER BY pp.nama_lengkap ASC
                      LIMIT 8`,

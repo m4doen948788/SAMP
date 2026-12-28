@@ -253,13 +253,335 @@ async function ensureKksTables() {
         }
 
         console.log(`✅ [KKS Auto-Migration] Selesai seeding: ${seedData.tatanan.length} tatanan, ${seedData.indikator.length} indikator, ${seedData.kriteria.length} skala nilai.`);
-        isInitialized = true;
       } else {
         console.error('❌ [KKS Auto-Migration] File seed_data_2026.json tidak ditemukan di:', seedFilePath);
       }
-    } else {
-      isInitialized = true;
     }
+
+    // 4. Sinkronisasi urutan & keanggotaan 29 indikator Tatanan 1 tanpa menghapus penilaian/file bukti dukung
+    try {
+      const [tatRows] = await pool.query('SELECT id, nomor_tatanan FROM kks_tatanan WHERE tahun = 2026');
+      const tatByNomor = new Map(tatRows.map(t => [Number(t.nomor_tatanan), t.id]));
+      const tat1Id = tatByNomor.get(1);
+
+      if (tat1Id) {
+        const orderedNames = [
+          'Jumlah Kematian Ibu',
+          'Jumlah Kematian Neonatus',
+          'Angka Harapan Hidup (AHH)',
+          'Persentase fasilitas pelayanan kesehatan terdekat',
+          'Akses terhadap informasi kesehatan',
+          'Prevalensi Stunting pada Balita',
+          'Cakupan Penemuan Kasus TBC',
+          'Persentase orang terduga tuberkulosis yang mendapatkan pelayanan kesehatan sesuai standar',
+          'Persentase merokok penduduk usia 10-18 tahun',
+          'Angka kesakitan Dengue',
+          'Persentase pangan segar yang memenuhi syarat keamanan pangan',
+          'Kabupaten/Kota yang menerapkan kebijakan GERMAS',
+          'Persentase penderita Diabetes Melitus yang mendapatkan pelayanan kesehatan sesuai standar',
+          'Persentase penderita Hipertensi yang mendapatkan pelayanan kesehatan sesuai standar',
+          'Persentase Orang Dengan Gangguan Jiwa Berat',
+          'Persentase Bayi usia 0-11 bulan yang mendapatkan Imunisasi Lengkap',
+          'Pesentase penduduk sesuai kelompok usia yang dilakukan skrining PTM',
+          'Kabupaten/Kota yang telah eliminasi malaria',
+          'Persentase Fasilitas Pelayanan Kesehatan Terakreditasi',
+          'Rasio ketersediaan tempat tidur rumah sakit terhadap jumlah penduduk yang dilayani',
+          'Persentase ibu hamil KEK',
+          'Prevalensi Obesitas pada penduduk usia >18 tahun',
+          'Jumlah Rumah Sakit dan Puskesmas telah mengelola limbah medis sesuai standar',
+          'Persentase Puskesmas yang melaksanakan deteksi dini penyalahgunaan Napza',
+          'Persentase penduduk usia ≥ 15 tahun yang memiliki risiko kesehatan jiwa yang mendapatkan skrining',
+          'Persentase posyandu aktif di Kabupaten/Kota',
+          'Adanya kebijakan Kawasan Tanpa Rokok (KTR)',
+          'Persentase Puskesmas yang melakukan surveilans vektor',
+          'Persentase Puskesmas minimal yang melaksanakan pelayanan ramah anak (PRAP)'
+        ];
+
+        const [tat1Inds] = await pool.query('SELECT id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026 AND tatanan_id = ?', [tat1Id]);
+
+        // Pindahkan indikator ekstra di Tatanan 1 ke tatanan yang sesuai tanpa menghapus penilaian/file
+        const moveRules = [
+          { prefix: 'Persentase Tempat Fasilitas Umum (TFU)', targetNomor: 2, nomor: '15', urutan: 15 },
+          { prefix: 'Persentase penduduk yang memiliki akses listrik', targetNomor: 2, nomor: '16', urutan: 16 },
+          { prefix: 'Persentase sarana akomodasi yang memiliki Sertifikat Laik Sehat', targetNomor: 5, nomor: '10', urutan: 10 },
+          { prefix: 'Persentase Daya Tarik Wisata yang memiliki Sertifikat Laik Sehat', targetNomor: 5, nomor: '11', urutan: 11 },
+          { prefix: 'Persentase Tempat Pengolahan Pangan (TPP)', targetNomor: 5, nomor: '12', urutan: 12 },
+          { prefix: 'Persentase jumlah puskesmas membina Pos UKK', targetNomor: 7, nomor: '7', urutan: 7 },
+          { prefix: 'Persentase usaha mikro sektor makanan', targetNomor: 7, nomor: '8', urutan: 8 },
+          { prefix: 'Angka Kriminalitas', targetNomor: 8, nomor: '14', urutan: 14 }
+        ];
+
+        for (const ind of tat1Inds) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = orderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query('UPDATE kks_indikator SET nomor_indikator = ?, urutan = ? WHERE id = ?', [targetNo, targetUrutan, ind.id]);
+            }
+            continue;
+          }
+
+          const moveRule = moveRules.find(r => normName.startsWith(r.prefix.toLowerCase()));
+          if (moveRule && tatByNomor.get(moveRule.targetNomor)) {
+            await pool.query(
+              'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+              [tatByNomor.get(moveRule.targetNomor), moveRule.nomor, moveRule.urutan, ind.id]
+            );
+          }
+        }
+      }
+
+      // 5. Sinkronisasi urutan & keanggotaan 22 indikator Tatanan 2 tanpa menghapus penilaian/file bukti dukung
+      const tat2Id = tatByNomor.get(2);
+      if (tat2Id) {
+        const tat2OrderedNames = [
+          'Nilai Indeks Kualitas Lingkungan Hidup (IKLH)',
+          'Jumlah rumah tangga memiliki akses sanitasi aman',
+          'Jumlah rumah tangga yang melakukan pengelolaan sampah',
+          'Luas kawasan permukiman kumuh dalam kewenangan pemerintah kota/kabupaten yang tertangani',
+          'Jumlah rumah tangga yang memiliki akses air minum yang layak',
+          'Persentase Tempat Fasilitas Umum (TFU) yang dilakukan inspeksi kesehatan lingkungan',
+          'Adanya implementasi program langit biru',
+          'Pelaksanaan car free day',
+          'Adanya keterlibatan masyarakat dalam kegiatan Program Kali Bersih (PROKASIH)',
+          'Adanya Penyelenggara SPAM',
+          'Adanya regulasi terkait Air Limbah Domestik (ALD)',
+          'Adanya pemisahan peran Operator dan Regulator dalam kelembagaan pengelola persampahan',
+          'Terdapat Instalasi Pengolahan Lumpur Tinja (IPLT)',
+          'Terdapat instalasi pengolahan air limbah domestik (IPALD)',
+          'Adanya regulasi/kebijakan terkait persampahan',
+          'Adanya pelaksanaan pemilahan sampah oleh kelompok masyarakat',
+          'Persentase infrastruktur pengolahan sampah berbasis masyarakat',
+          'Persentase korban kebakaran atau terdampak kebakaran',
+          'Keberadaan fasilitas dan sarana di kawasan pertamanan',
+          'Implementasi ketersediaan/akses tempat pengumpulan limbah B3',
+          'Akses rumah tangga yang memenuhi kriteria rumah layak huni',
+          'Persentase penduduk yang memiliki akses listrik (rasio elektrifikasi)'
+        ];
+
+        const [all2026Inds] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        const tat2ExtraMoves = [
+          { prefix: 'Jumlah kasus pencemaran lingkungan akibat industri', targetNomor: 7, nomor: '9', urutan: 9 },
+          { prefix: 'Persentase perusahaan menyampaikan laporan Rencana Pengelolaan Lingkungan', targetNomor: 7, nomor: '10', urutan: 10 }
+        ];
+
+        for (const ind of all2026Inds) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = tat2OrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tat2Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tat2Id, targetNo, targetUrutan, ind.id]
+              );
+            }
+            continue;
+          }
+
+          if (ind.tatanan_id === tat2Id) {
+            const moveRule = tat2ExtraMoves.find(r => normName.startsWith(r.prefix.toLowerCase()));
+            if (moveRule && tatByNomor.get(moveRule.targetNomor)) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tatByNomor.get(moveRule.targetNomor), moveRule.nomor, moveRule.urutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 6. Sinkronisasi urutan & keanggotaan 13 indikator Tatanan 4 tanpa menghapus penilaian/file bukti dukung
+      const tat4Id = tatByNomor.get(4);
+      if (tat4Id) {
+        const tat4OrderedNames = [
+          'Adanya regulasi daerah tentang pasar sehat',
+          'Adanya regulasi penanganan Pedagang Kaki Lima (PKL)',
+          'Persentase pasar yang menerapkan Kawasan Tanpa Rokok (KTR)',
+          'Persentase pasar yang menerapkan Kesehatan dan Keselamatan Kerja (K3)',
+          'Persentase Pasar menyediakan akses air bersih/air minum yang memenuhi persyaratan',
+          'Persentase pasar melakukan pengawasan internal terkait kesehatan',
+          'Persentase pasar melaksanakan Komunikasi, Informasi dan Edukasi (KIE)',
+          'Persentase pasar memiliki fasilitas ruang ASI',
+          'Persentase pasar melakukan pengelolaan sampah dengan prinsip 3 R',
+          'Persentase pasar melakukan pengelolaan limbah cair',
+          'Persentase pasar memiliki fasilitas toilet yang bersih dan memadai',
+          'Persentase pasar memiliki fasilitas pos kesehatan',
+          'Persentase pasar terdapat pemotongan hewan di dalam pasar'
+        ];
+
+        const [allIndsForTat4] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        for (const ind of allIndsForTat4) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = tat4OrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tat4Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tat4Id, targetNo, targetUrutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 7. Sinkronisasi urutan 11 indikator Tatanan 7 (Perkantoran dan Perindustrian Sehat)
+      const tat7Id = tatByNomor.get(7);
+      if (tat7Id) {
+        const tat7OrderedNames = [
+          'Persentase industri kecil dan menengah (IKM) memenuhi kewajiban perizinan berusaha',
+          'Persentase tempat kerja/ perusahaan yang menerapkan Kawasan Tanpa Rokok (KTR)',
+          'Jumlah tempat kerja atau perusahaan memiliki Unit Panitia Pembina Keselamatan dan Kesehatan Kerja (P2K3)',
+          'Persentase tempat kerja memfasilitasi pemeriksaan kesehatan berkala',
+          'Angka kecelakaan kerja di tempat kerja setahun terakhir',
+          'Jumlah perusahaan mendapatkan penghargaan dibidang kesehatan',
+          'Persentase jumlah puskesmas membina Pos UKK',
+          'Jumlah perusahaan menerapkan Gerakan Pekerja Perempuan Sehat Produktif (GP2SP)',
+          'Jumlah kasus pencemaran lingkungan akibat industri dalam setahun terakhir',
+          'Persentase perusahaan menyampaikan laporan Rencana Pengelolaan Lingkungan',
+          'Persentase usaha mikro sektor makanan, minuman, industri pengolahan yang memiliki Sertifikat PIRT'
+        ];
+
+        const [allIndsForTat7] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        for (const ind of allIndsForTat7) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = tat7OrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tat7Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tat7Id, targetNo, targetUrutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 8. Sinkronisasi urutan 12 indikator Pariwisata Sehat (saat ini Tatanan 5 di DB)
+      const tatPariwisataId = tatByNomor.get(5);
+      if (tatPariwisataId) {
+        const pariwisataOrderedNames = [
+          'Keberadaan regulasi daerah tentang Pariwisata Sehat',
+          'Rencana Induk Pembangunan Pariwisata Daerah (RIPPARDA)',
+          'Persentase sarana akomodasi yang memiliki Sertifikat Laik Sehat (SLS)',
+          'Persentase Daya Tarik Wisata yang memiliki Sertifikat Laik Sehat (SLS)',
+          'Persentase Tempat Pengolahan Pangan (TPP) Siap Saji yang memiliki Sertifikat Laik Hygiene Sanitasi (SLHS)',
+          'Keberadaan Daya Tarik Wisata (DTW) yang menyediakan fasilitas pelayanan kesehatan',
+          'Persentase Daya Tarik Wisata (DTW) yang menerapkan pariwisata inklusif',
+          'Daya Tarik Wisata (DTW) menyediakan asuransi keselamatan bagi wisatawan',
+          'Tersedianya Daya Tarik Wisata (DTW) yang kondusif',
+          'Kabupaten/Kota memiliki Desa/Kampung Wisata',
+          'Terdapat Kelompok Sadar Wisata (Pokdarwis)',
+          'Persentase Daya Tarik Wisata (DTW) yang memiliki upaya pengelolaan sampah secara mandiri'
+        ];
+
+        const [allIndsForPariwisata] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        for (const ind of allIndsForPariwisata) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = pariwisataOrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tatPariwisataId || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tatPariwisataId, targetNo, targetUrutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 9. Sinkronisasi urutan 11 indikator Transportasi & Lalu Lintas (saat ini Tatanan 6 di DB)
+      const tatTransId = tatByNomor.get(6);
+      if (tatTransId) {
+        const transOrderedNames = [
+          'Adanya regulasi terkait penyediaan layanan transportasi jalan',
+          'Persentase kendaraan umum yang laik jalan',
+          'Persentase penurunan tingkat fatalitas akibat kecelakaan',
+          'Adanya sistem layanan pertolongan kecelakaan yang cepat',
+          'Adanya program pemeriksaan NAPZA atau narkoba terhadap pengemudi',
+          'Terminal yang memenuhi syarat kesehatan',
+          'Persentase angkutan umum yang memiliki BLUe',
+          'Keberadaan fasilitas jalur pejalan kaki (trotoar)',
+          'Jumlah titik fasilitas lajur sepeda',
+          'Adanya Zona Selamat Sekolah (ZoSS)',
+          'Pengawasan dan penindakan terhadap emisi gas buang kendaraan'
+        ];
+
+        const [allIndsForTrans] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        for (const ind of allIndsForTrans) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = transOrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tatTransId || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tatTransId, targetNo, targetUrutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 10. Sinkronisasi urutan 13 indikator Tatanan 8 (Perlindungan Sosial)
+      const tat8Id = tatByNomor.get(8);
+      if (tat8Id) {
+        const tat8OrderedNames = [
+          'Adanya peraturan mengenai Penyelenggaraan Kesejahteraan Sosial di daerah',
+          'Monitoring dan evaluasi program jaminan perlindungan sosial',
+          'Angka Kriminalitas',
+          'Persentase pelayanan komprehensif yang diberikan kepada perempuan dan anak korban kekerasan',
+          'Persentase pemerlu pelayanan kesejahteraan sosial (PPKS)',
+          'Adanya layanan pengaduan terkait permasalahan sosial',
+          'Adanya kebijakan/program peningkatan kesejahteraan sosial',
+          'Keberadaan peran Lembaga Kesejahteraan Sosial (LKS)',
+          'Adanya regulasi daerah tentang penanganan kekerasan anak, perempuan dan Lansia',
+          'Adanya penyelenggaraan penanganan kekerasan anak, perempuan dan lansia',
+          'Adanya upaya pencegahan untuk menurunkan angka perkawinan pada usia anak',
+          'Adanya penggiat penanganan kekerasan terhadap anak, perempuan, dan Lansia',
+          'Persentase Tingkat Penggangguran Terbuka (TPT)'
+        ];
+
+        const [allIndsForTat8] = await pool.query('SELECT id, tatanan_id, nama_indikator, nomor_indikator, urutan FROM kks_indikator WHERE tahun = 2026');
+        for (const ind of allIndsForTat8) {
+          const normName = String(ind.nama_indikator || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const matchIdx = tat8OrderedNames.findIndex(prefix => normName.startsWith(prefix.toLowerCase()));
+          if (matchIdx !== -1) {
+            const targetNo = String(matchIdx + 1);
+            const targetUrutan = matchIdx + 1;
+            if (ind.tatanan_id !== tat8Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+              await pool.query(
+                'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
+                [tat8Id, targetNo, targetUrutan, ind.id]
+              );
+            }
+          }
+        }
+      }
+
+      // 11. Rapikan nomor '45' -> '14' pada Tatanan 9 (Pencegahan dan Penanganan Bencana) tanpa menghapus data
+      const tat9Id = tatByNomor.get(9);
+      if (tat9Id) {
+        await pool.query(
+          "UPDATE kks_indikator SET nomor_indikator = '14', urutan = 14 WHERE tahun = 2026 AND tatanan_id = ? AND nomor_indikator = '45'",
+          [tat9Id]
+        );
+      }
+    } catch (syncErr) {
+      console.warn('⚠️ [KKS Auto-Migration] Info sinkronisasi Tatanan 1:', syncErr.message);
+    }
+
+    isInitialized = true;
 
     return true;
   } catch (err) {

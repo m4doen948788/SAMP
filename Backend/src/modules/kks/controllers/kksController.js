@@ -106,14 +106,49 @@ const kksController = {
       const persentaseKeterisian = totalInd > 0 ? Math.round((totalDiisi / totalInd) * 100) : 0;
       const persentaseVerifikasi = totalInd > 0 ? Math.round((totalVerified / totalInd) * 100) : 0;
 
-      // Tentukan Predikat Swasti Saba
+      // Tentukan Predikat Swasti Saba (prioritas dari nilai paling akhir Data Makro KKS SAMP)
       let predikat = 'Belum Memenuhi Syarat';
-      if (avgScore >= 90) {
-        predikat = 'Potensi Swasti Saba Wistara';
-      } else if (avgScore >= 80) {
-        predikat = 'Potensi Swasti Saba Wiwerda';
-      } else if (avgScore >= 70) {
-        predikat = 'Potensi Swasti Saba Padapa';
+      let makroKksTahun = null;
+      try {
+        const [makroRows] = await pool.query(`
+          SELECT dmn.nilai, dmn.tahun, dmn.tipe
+          FROM data_makro dm
+          JOIN data_makro_nilai dmn ON dmn.data_makro_id = dm.id
+          WHERE dm.is_active = 1
+            AND dm.parent_id IS NULL
+            AND (
+              LOWER(dm.nama_data) LIKE '%kabupaten%sehat%'
+              OR LOWER(dm.nama_data) REGEXP '(^|[^a-z])kks([^a-z]|$)'
+              OR UPPER(dm.kode) = 'KKS'
+            )
+            AND dmn.nilai IS NOT NULL
+            AND TRIM(dmn.nilai) != ''
+            AND TRIM(dmn.nilai) != '-'
+          ORDER BY dmn.tahun DESC, FIELD(dmn.tipe, 'realisasi', 'target') ASC
+          LIMIT 1
+        `);
+
+        if (makroRows.length > 0 && makroRows[0].nilai !== null) {
+          const rawNilai = String(makroRows[0].nilai).trim();
+          makroKksTahun = makroRows[0].tahun;
+          const numNilai = Number(rawNilai.replace(',', '.'));
+          if (!isNaN(numNilai) && rawNilai !== '') {
+            if (numNilai >= 90) predikat = 'Swasti Saba Wistara';
+            else if (numNilai >= 80) predikat = 'Swasti Saba Wiwerda';
+            else if (numNilai >= 70) predikat = 'Swasti Saba Padapa';
+            else predikat = rawNilai;
+          } else {
+            predikat = rawNilai;
+          }
+        } else if (avgScore >= 90) {
+          predikat = 'Potensi Swasti Saba Wistara';
+        } else if (avgScore >= 80) {
+          predikat = 'Potensi Swasti Saba Wiwerda';
+        } else if (avgScore >= 70) {
+          predikat = 'Potensi Swasti Saba Padapa';
+        }
+      } catch (makroErr) {
+        console.warn('KKS makro lookup skipped:', makroErr.message);
       }
 
       res.status(200).json({
@@ -128,7 +163,8 @@ const kksController = {
             persentaseKeterisian,
             persentaseVerifikasi,
             rataRataSkor: avgScore,
-            predikat
+            predikat,
+            makroKksTahun
           },
           tatananSummary: indStats.map(item => ({
             ...item,
@@ -146,6 +182,7 @@ const kksController = {
   // 2. Leaderboard Kinerja Upload OPD
   getLeaderboardOpd: async (req, res) => {
     try {
+      await ensureKksTables();
       const tahun = parseInt(req.query.tahun || 2026, 10);
 
       const [rows] = await pool.query(`
@@ -156,6 +193,8 @@ const kksController = {
           COUNT(DISTINCT i.id) AS total_indikator,
           COUNT(DISTINCT pm.id) AS total_diisi,
           COUNT(DISTINCT bd.id) AS total_bukti,
+          COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, 2025) = 2025 THEN bd.id END) AS total_bukti_2025,
+          COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = 2026 THEN bd.id END) AS total_bukti_2026,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'perlu_perbaikan' THEN pm.id END) AS total_revisi,
           AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
@@ -165,9 +204,18 @@ const kksController = {
         LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
         LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
         WHERE i.tahun = ?
-        GROUP BY instansi_id, singkatan_opd, nama_opd
-        ORDER BY (COUNT(DISTINCT bd.id) / GREATEST(COUNT(DISTINCT i.id), 1)) DESC, total_indikator DESC
+        GROUP BY
+          COALESCE(i.instansi_pengampu_id, 0),
+          COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya'),
+          COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya')
       `, [tahun]);
+
+      rows.sort((a, b) => {
+        const ratioA = Number(a.total_bukti || 0) / Math.max(Number(a.total_indikator || 0), 1);
+        const ratioB = Number(b.total_bukti || 0) / Math.max(Number(b.total_indikator || 0), 1);
+        if (ratioB !== ratioA) return ratioB - ratioA;
+        return Number(b.total_indikator || 0) - Number(a.total_indikator || 0);
+      });
 
       const leaderboard = rows.map((r, idx) => {
         const pct = r.total_indikator > 0 ? Math.round((r.total_bukti / r.total_indikator) * 100) : 0;
@@ -179,6 +227,8 @@ const kksController = {
           total_indikator: r.total_indikator,
           total_diisi: r.total_diisi,
           total_bukti: r.total_bukti,
+          total_bukti_2025: r.total_bukti_2025 || 0,
+          total_bukti_2026: r.total_bukti_2026 || 0,
           total_disetujui: r.total_disetujui,
           total_revisi: r.total_revisi,
           persentase_upload: Math.min(pct, 100),
@@ -198,16 +248,27 @@ const kksController = {
     try {
       await ensureKksTables();
       const tahun = parseInt(req.query.tahun || 2026, 10);
+      const opdId = req.query.opd_id ? parseInt(req.query.opd_id, 10) : (req.user?.instansi_id || null);
+
+      let selectExtra = '0 AS total_tugas_opd';
+      const params = [];
+      if (opdId) {
+        selectExtra = 'SUM(CASE WHEN i.instansi_pengampu_id = ? OR FIND_IN_SET(?, i.crosscutting_instansi_ids) > 0 THEN 1 ELSE 0 END) AS total_tugas_opd';
+        params.push(opdId, opdId);
+      }
+      params.push(tahun);
+
       const [rows] = await pool.query(`
         SELECT 
           t.*,
-          COUNT(i.id) AS total_indikator
+          COUNT(i.id) AS total_indikator,
+          ${selectExtra}
         FROM kks_tatanan t
         LEFT JOIN kks_indikator i ON i.tatanan_id = t.id AND i.tahun = t.tahun
         WHERE t.tahun = ?
         GROUP BY t.id
         ORDER BY t.urutan ASC, t.nomor_tatanan ASC
-      `, [tahun]);
+      `, params);
       res.status(200).json({ success: true, data: rows });
     } catch (err) {
       console.error('KKS getTatananList error:', err);
@@ -388,9 +449,25 @@ const kksController = {
       }
 
       try {
-        const { penilaian_id, tipe_sumber, url_external, nama_berkas, keterangan, tahun_dokumen } = req.body;
+        const { penilaian_id, tipe_sumber, url_external, nama_berkas, keterangan, tahun_dokumen, tahun_dokumen_list } = req.body;
         const user = req.user || {};
-        const tahunDok = parseInt(tahun_dokumen, 10) || 2025;
+        const fallbackTahun = parseInt(tahun_dokumen, 10) || 2025;
+
+        let targetYears = [];
+        if (tahun_dokumen_list) {
+          try {
+            const parsed = typeof tahun_dokumen_list === 'string' ? JSON.parse(tahun_dokumen_list) : tahun_dokumen_list;
+            if (Array.isArray(parsed)) {
+              targetYears = parsed.map(y => parseInt(y, 10)).filter(y => !isNaN(y));
+            }
+          } catch (e) {
+            targetYears = String(tahun_dokumen_list).split(',').map(y => parseInt(y.trim(), 10)).filter(y => !isNaN(y));
+          }
+        }
+        targetYears = Array.from(new Set(targetYears));
+        if (targetYears.length === 0) {
+          targetYears = [fallbackTahun];
+        }
 
         if (!penilaian_id) {
           return res.status(400).json({ success: false, message: 'Penilaian ID wajib disertakan!' });
@@ -463,18 +540,6 @@ const kksController = {
             );
           }
 
-          // Cek apakah dokumen ini sudah terpasang pada indikator & tahun penilaian ini
-          const [duplicateKks] = await pool.query(
-            'SELECT id FROM kks_bukti_dukung WHERE penilaian_id = ? AND tahun_dokumen = ? AND (hash = ? OR (dokumen_id IS NOT NULL AND dokumen_id = ?)) LIMIT 1',
-            [penilaian_id, tahunDok, hashHex, docId]
-          );
-
-          if (duplicateKks.length > 0) {
-            return res.status(400).json({
-              success: false,
-              message: 'Dokumen ini sudah terlampir pada indikator dan tahun evaluasi yang dipilih.'
-            });
-          }
         } else if (tipe_sumber === 'link_url') {
           if (!url_external) {
             return res.status(400).json({ success: false, message: 'URL/Link tautan wajib diisi!' });
@@ -484,33 +549,60 @@ const kksController = {
           return res.status(400).json({ success: false, message: 'Harap lampirkan file PDF atau tautan link!' });
         }
 
-        const [result] = await pool.query(`
-          INSERT INTO kks_bukti_dukung (
-            penilaian_id, tipe_sumber, tahun_dokumen, nama_berkas, file_path,
-            url_external, ukuran_file, ekstensi, hash, dokumen_id, keterangan, uploaded_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          penilaian_id,
-          tipe_sumber || (req.file ? 'file_upload' : 'link_url'),
-          tahunDok,
-          finalNama,
-          filePath,
-          url_external || null,
-          ukuranFile,
-          ekstensi,
-          hashHex,
-          docId,
-          keterangan || null,
-          user.id || null
-        ]);
+        const insertedIds = [];
+        const insertedYears = [];
+        const finalTipe = tipe_sumber || (req.file ? 'file_upload' : 'link_url');
+
+        for (const yr of targetYears) {
+          if (req.file) {
+            const [duplicateKks] = await pool.query(
+              'SELECT id FROM kks_bukti_dukung WHERE penilaian_id = ? AND tahun_dokumen = ? AND (hash = ? OR (dokumen_id IS NOT NULL AND dokumen_id = ?)) LIMIT 1',
+              [penilaian_id, yr, hashHex, docId]
+            );
+            if (duplicateKks.length > 0) {
+              continue;
+            }
+          }
+
+          const [result] = await pool.query(`
+            INSERT INTO kks_bukti_dukung (
+              penilaian_id, tipe_sumber, tahun_dokumen, nama_berkas, file_path,
+              url_external, ukuran_file, ekstensi, hash, dokumen_id, keterangan, uploaded_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `, [
+            penilaian_id,
+            finalTipe,
+            yr,
+            finalNama,
+            filePath,
+            url_external || null,
+            ukuranFile,
+            ekstensi,
+            hashHex,
+            docId,
+            keterangan || null,
+            user.id || null
+          ]);
+
+          insertedIds.push(result.insertId);
+          insertedYears.push(yr);
+        }
+
+        if (insertedIds.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Dokumen ini sudah terlampir pada indikator dan tahun evaluasi yang dipilih.'
+          });
+        }
 
         res.status(200).json({
           success: true,
           message: 'Bukti dukung berhasil disimpan dan disinkronkan ke Ruang Tematik KKS SAMP!',
           data: {
-            id: result.insertId,
+            id: insertedIds[0],
             penilaian_id,
-            tahun_dokumen: tahunDok,
+            tahun_dokumen: insertedYears[0],
+            years: insertedYears,
             nama_berkas: finalNama,
             file_path: filePath,
             dokumen_id: docId,
@@ -534,8 +626,17 @@ const kksController = {
       const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10)));
       const offset = (page - 1) * limit;
 
+      const user = req.user || {};
+      const isSuperAdmin = user.tipe_user_id === 1;
+      const userInstansiId = user.instansi_id || null;
+
       let whereClauses = ['d.is_deleted = 0'];
       const params = [];
+
+      if (!isSuperAdmin) {
+        whereClauses.push('pp.instansi_id = ?');
+        params.push(userInstansiId);
+      }
 
       if (filter === 'kks') {
         whereClauses.push('EXISTS (SELECT 1 FROM dokumen_tematik dt_kks WHERE dt_kks.dokumen_id = d.id AND dt_kks.tematik_id = 5)');
@@ -552,6 +653,8 @@ const kksController = {
       const [countRows] = await pool.query(`
         SELECT COUNT(DISTINCT d.id) AS total
         FROM dokumen_upload d
+        LEFT JOIN users u ON d.uploaded_by = u.id
+        LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
         ${whereStr}
       `, params);
       const total = countRows[0]?.total || 0;
@@ -614,16 +717,22 @@ const kksController = {
       }
 
       // Ambil file dari perpustakaan
-      const [docRows] = await pool.query(
-        'SELECT * FROM dokumen_upload WHERE id = ? AND is_deleted = 0',
-        [dokumen_id]
-      );
+      const [docRows] = await pool.query(`
+        SELECT d.*, pp.instansi_id AS uploader_instansi_id
+        FROM dokumen_upload d
+        LEFT JOIN users u ON d.uploaded_by = u.id
+        LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
+        WHERE d.id = ? AND d.is_deleted = 0
+      `, [dokumen_id]);
 
       if (docRows.length === 0) {
         return res.status(404).json({ success: false, message: 'Dokumen perpustakaan tidak ditemukan atau telah dihapus' });
       }
 
       const doc = docRows[0];
+      if (user.tipe_user_id !== 1 && user.instansi_id && doc.uploader_instansi_id !== user.instansi_id) {
+        return res.status(403).json({ success: false, message: 'Anda tidak memiliki akses ke dokumen dari instansi lain' });
+      }
 
       // Auto-tagging ke Ruang Tematik KKS (ID 5)
       await pool.query(

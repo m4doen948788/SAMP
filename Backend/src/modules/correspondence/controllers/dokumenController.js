@@ -335,13 +335,23 @@ const processUpload = async (req, res) => {
         const hashHex = crypto.createHash('md5').update(fileBuffer).digest('hex');
 
         // CHECK FOR DUPLICATES (Strict Blocking unless replacing an existing doc)
-        const [existingList] = await pool.query(`
+        const reqUserRole = req.user ? req.user.tipe_user_id : null;
+        const reqUserInstansiId = req.user ? req.user.instansi_id : null;
+        const isReqSuperAdmin = reqUserRole === 1;
+
+        let dupSql = `
             SELECT d.id, d.nama_file, d.nama_asli_unggah, d.hash, d.path, d.uploaded_by, pp.bidang_id as uploader_bidang_id
             FROM dokumen_upload d
             LEFT JOIN users u ON d.uploaded_by = u.id
             LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
             WHERE (d.nama_file = ? OR d.hash = ?) AND d.is_deleted = 0
-        `, [finalNamaFile, hashHex]);
+        `;
+        const dupParams = [finalNamaFile, hashHex];
+        if (!isReqSuperAdmin && reqUserInstansiId) {
+            dupSql += ' AND pp.instansi_id = ?';
+            dupParams.push(reqUserInstansiId);
+        }
+        const [existingList] = await pool.query(dupSql, dupParams);
 
         const replaceIdNum = replace_doc_id ? Number(replace_doc_id) : null;
 
@@ -1899,13 +1909,23 @@ const checkDuplicate = async (req, res) => {
         const finalNamaFile = formatFilename(req.body?.nama_file || req.file.originalname);
         const hashHex = crypto.createHash('md5').update(req.file.buffer).digest('hex');
 
-        const [existingList] = await pool.query(`
+        const reqUserRole = req.user ? req.user.tipe_user_id : null;
+        const reqUserInstansiId = req.user ? req.user.instansi_id : null;
+        const isReqSuperAdmin = reqUserRole === 1;
+
+        let dupSql = `
             SELECT d.id, d.nama_file, d.nama_asli_unggah, d.hash, d.path, d.uploaded_by, pp.bidang_id as uploader_bidang_id
             FROM dokumen_upload d
             LEFT JOIN users u ON d.uploaded_by = u.id
             LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
             WHERE (d.nama_file = ? OR d.hash = ?) AND d.is_deleted = 0
-        `, [finalNamaFile, hashHex]);
+        `;
+        const dupParams = [finalNamaFile, hashHex];
+        if (!isReqSuperAdmin && reqUserInstansiId) {
+            dupSql += ' AND pp.instansi_id = ?';
+            dupParams.push(reqUserInstansiId);
+        }
+        const [existingList] = await pool.query(dupSql, dupParams);
 
         if (existingList.length === 0) {
             return res.json({ success: true, duplicate: false });

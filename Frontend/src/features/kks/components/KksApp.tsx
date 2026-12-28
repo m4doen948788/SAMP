@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { KksLayout } from './KksLayout';
 import { KksDashboardPage } from './KksDashboardPage';
 import { KksWorkspacePage } from './KksWorkspacePage';
@@ -6,8 +6,8 @@ import { KksAdminSettings } from './KksAdminSettings';
 import { KksLoginPage } from './KksLoginPage';
 import { kksApi } from '../services/kksApi';
 import { useAuth } from '../../../contexts/AuthContext';
-import { Building2, CheckCircle2 } from 'lucide-react';
-import { KksLeaderboardOpd } from '../types';
+import { Building2, CheckCircle2, Eye, X, FileText, Layers } from 'lucide-react';
+import { KksLeaderboardOpd, KksIndikator } from '../types';
 
 interface Props {
   onExitToSamp?: () => void;
@@ -96,6 +96,14 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
     updateKksUrl({ tab });
   };
 
+  const prevAuthRef = useRef(isAuthenticated);
+  useEffect(() => {
+    if (prevAuthRef.current && !isAuthenticated) {
+      setActiveTab('dashboard');
+    }
+    prevAuthRef.current = isAuthenticated;
+  }, [isAuthenticated]);
+
   const setSelectedTahun = (tahun: number) => {
     setSelectedTahunState(tahun);
     localStorage.setItem('kks_selected_tahun', String(tahun));
@@ -115,6 +123,41 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
   // Leaderboard data for full view
   const [leaderboardData, setLeaderboardData] = useState<KksLeaderboardOpd[]>([]);
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+
+  // Modal daftar indikator per OPD (hanya saat login)
+  const [selectedOpdModal, setSelectedOpdModal] = useState<KksLeaderboardOpd | null>(null);
+  const [opdIndicators, setOpdIndicators] = useState<KksIndikator[]>([]);
+  const [loadingOpdIndicators, setLoadingOpdIndicators] = useState(false);
+
+  // Lock body scroll when OPD indicators modal is open
+  useEffect(() => {
+    if (!selectedOpdModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedOpdModal]);
+
+  const handleOpenOpdIndicators = async (opd: KksLeaderboardOpd) => {
+    if (!isAuthenticated || !opd.instansi_id) return;
+    setSelectedOpdModal(opd);
+    setLoadingOpdIndicators(true);
+    setOpdIndicators([]);
+    try {
+      const res = await kksApi.getIndikatorList({
+        tahun: selectedTahun,
+        opd_id: opd.instansi_id
+      });
+      if (res.success && res.data) {
+        setOpdIndicators(res.data);
+      }
+    } catch (err) {
+      console.error('Error loading OPD indicators:', err);
+    } finally {
+      setLoadingOpdIndicators(false);
+    }
+  };
 
   const fetchYears = async () => {
     try {
@@ -167,6 +210,8 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
       {activeTab === 'dashboard' && (
         <KksDashboardPage
           selectedTahun={selectedTahun}
+          setSelectedTahun={setSelectedTahun}
+          availableYears={availableYears}
           onOpenTatanan={(tatananId) => {
             handleSelectTatanan(tatananId);
             setActiveTab('workspace');
@@ -189,7 +234,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
           <div>
             <h2 className="text-xl font-black text-slate-800 tracking-tight flex items-center gap-2">
               <Building2 className="w-6 h-6 text-blue-600" />
-              <span>Peringkat & Kinerja Upload Dokumen Bukti Dukung 18 OPD</span>
+              <span>Peringkat &amp; Kinerja Upload Dokumen Bukti Dukung {leaderboardData.length > 0 ? `${leaderboardData.length} OPD` : 'OPD'}</span>
             </h2>
             <p className="text-xs text-slate-500 font-medium mt-1">
               Data evaluasi kepatuhan kelengkapan bukti fisik penilaian mandiri KKS Tahun {selectedTahun}
@@ -205,15 +250,17 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
                   <th className="py-3 px-4 text-center">Jml Indikator</th>
                   <th className="py-3 px-4 text-center">Berkas Terunggah</th>
                   <th className="py-3 px-4">Persentase Upload</th>
-                  <th className="py-3 px-4 text-center">Disetujui</th>
                   <th className="py-3 px-4 text-center">Perlu Revisi</th>
                   <th className="py-3 px-4 text-right">Rata-Rata Nilai</th>
+                  {isAuthenticated && (
+                    <th className="py-3 px-4 text-center">Indikator</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loadingLeaderboard ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400 font-bold">
+                    <td colSpan={isAuthenticated ? 8 : 7} className="py-8 text-center text-slate-400 font-bold">
                       Memuat data...
                     </td>
                   </tr>
@@ -238,8 +285,16 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
                       <td className="py-3.5 px-4 text-center font-bold text-slate-700">
                         {opd.total_indikator}
                       </td>
-                      <td className="py-3.5 px-4 text-center font-black text-emerald-600">
-                        {opd.total_bukti}
+                      <td className="py-3.5 px-4 text-center">
+                        <div className="font-black text-emerald-700">{opd.total_bukti}</div>
+                        <div className="flex items-center justify-center gap-1 mt-0.5 text-[10px] font-bold">
+                          <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                            2025: {opd.total_bukti_2025 ?? 0}
+                          </span>
+                          <span className="px-1.5 py-0.2 rounded bg-teal-50 text-teal-700 border border-teal-200/70">
+                            2026: {opd.total_bukti_2026 ?? 0}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 w-56">
                         <div className="flex items-center gap-2">
@@ -256,23 +311,140 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full text-[11px]">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{opd.total_disetujui}</span>
-                        </span>
-                      </td>
                       <td className="py-3.5 px-4 text-center font-bold text-amber-600">
                         {opd.total_revisi}
                       </td>
                       <td className="py-3.5 px-4 text-right font-black text-slate-900 text-sm">
                         {opd.avg_skor}
                       </td>
+                      {isAuthenticated && (
+                        <td className="py-3.5 px-4 text-center">
+                          {opd.instansi_id > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOpdIndicators(opd)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Lihat Indikator</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DAFTAR INDIKATOR PER OPD (HANYA SAAT LOGIN) */}
+      {isAuthenticated && selectedOpdModal && (
+        <div
+          onClick={() => setSelectedOpdModal(null)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200"
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/70 text-xs font-bold">
+                    {selectedOpdModal.singkatan_opd}
+                  </span>
+                  <span className="text-xs font-bold text-slate-400">
+                    {opdIndicators.length} Indikator Tertaut
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-slate-900 mt-1">
+                  {selectedOpdModal.nama_opd}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOpdModal(null)}
+                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-2.5">
+              {loadingOpdIndicators ? (
+                <div className="py-12 text-center text-sm font-bold text-slate-400">
+                  Memuat daftar indikator...
+                </div>
+              ) : opdIndicators.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-400 space-y-2">
+                  <Layers className="w-8 h-8 mx-auto text-slate-300" />
+                  <p className="font-bold">Belum ada indikator yang tertaut ke dinas ini.</p>
+                </div>
+              ) : (
+                opdIndicators.map((ind) => {
+                  const isMainOpd = Number(ind.instansi_pengampu_id) === Number(selectedOpdModal.instansi_id);
+                  const buktiCount = (ind.bukti_dukung_list || []).length;
+                  return (
+                    <div
+                      key={ind.id}
+                      className="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-white transition-colors flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800 font-bold text-xs">
+                            No. {ind.nomor_indikator}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-500">
+                            {ind.nama_tatanan}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            isMainOpd
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200/70'
+                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
+                          }`}>
+                            {isMainOpd ? 'Pengampu Utama' : 'Lintas / Crosscutting'}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900 leading-snug">
+                          {ind.nama_indikator}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0 text-xs">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-bold ${
+                          buktiCount > 0
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}>
+                          <FileText className="w-3 h-3" />
+                          {buktiCount} Berkas
+                        </span>
+                        {(ind.skor_provinsi !== null && ind.skor_provinsi !== undefined) && (
+                          <span className="text-[11px] font-bold text-blue-700">
+                            Prov: {ind.skor_provinsi}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/50">
+              <button
+                type="button"
+                onClick={() => setSelectedOpdModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

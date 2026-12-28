@@ -406,8 +406,9 @@ const profilPegawaiController = {
             // Handle multiple sub_bidang assignments
             const sub_bidang_ids = data.sub_bidang_ids;
             if (sub_bidang_ids !== undefined || data.sub_bidang_id !== undefined) {
-                const finalSubBidangIds = Array.isArray(sub_bidang_ids) ? sub_bidang_ids : (data.sub_bidang_id ? [data.sub_bidang_id] : []);
-                const primarySubBidangId = finalSubBidangIds.length > 0 ? Number(finalSubBidangIds[0]) : null;
+                const rawSubBidangIds = Array.isArray(sub_bidang_ids) ? sub_bidang_ids : (data.sub_bidang_id ? [data.sub_bidang_id] : []);
+                const finalSubBidangIds = rawSubBidangIds.map(Number).filter(n => !isNaN(n) && n > 0);
+                const primarySubBidangId = finalSubBidangIds.length > 0 ? finalSubBidangIds[0] : null;
 
                 // Sync primary sub_bidang_id column in profil_pegawai table
                 await pool.query('UPDATE profil_pegawai SET sub_bidang_id = ? WHERE id = ?', [primarySubBidangId, id]);
@@ -425,30 +426,48 @@ const profilPegawaiController = {
             }
 
             // Handle user account update or creation
-            if (data.username && data.username.trim() !== '') {
-                const [existingUser] = await pool.query('SELECT id FROM users WHERE profil_pegawai_id = ?', [id]);
+            const trimmedUsername = data.username ? String(data.username).trim() : '';
+            const trimmedPassword = data.password ? String(data.password).trim() : '';
+            if (trimmedUsername !== '' || trimmedPassword !== '') {
+                const [existingUser] = await pool.query('SELECT id, username FROM users WHERE profil_pegawai_id = ?', [id]);
+
+                if (trimmedUsername !== '') {
+                    const [dupUser] = await pool.query(
+                        'SELECT id FROM users WHERE username = ? AND (profil_pegawai_id IS NULL OR profil_pegawai_id != ?)',
+                        [trimmedUsername, id]
+                    );
+                    if (dupUser.length > 0) {
+                        return res.status(400).json({ success: false, message: `Username "${trimmedUsername}" sudah digunakan oleh akun lain` });
+                    }
+                }
 
                 if (existingUser.length > 0) {
                     // Update existing user
-                    let updateUQuery = 'UPDATE users SET username = ?';
-                    let uParams = [data.username.trim()];
+                    let uUpdates = [];
+                    let uParams = [];
 
-                    if (data.password && data.password.trim() !== '') {
+                    if (trimmedUsername !== '') {
+                        uUpdates.push('username = ?');
+                        uParams.push(trimmedUsername);
+                    }
+
+                    if (trimmedPassword !== '') {
                         const salt = await bcrypt.genSalt(10);
                         const hashedPassword = await bcrypt.hash(data.password, salt);
-                        updateUQuery += ', password = ?';
+                        uUpdates.push('password = ?');
                         uParams.push(hashedPassword);
                     }
 
-                    updateUQuery += ' WHERE id = ?';
-                    uParams.push(existingUser[0].id);
-                    await pool.query(updateUQuery, uParams);
-                } else {
+                    if (uUpdates.length > 0) {
+                        uParams.push(existingUser[0].id);
+                        await pool.query(`UPDATE users SET ${uUpdates.join(', ')} WHERE id = ?`, uParams);
+                    }
+                } else if (trimmedUsername !== '') {
                     // Create new user for existing profile
                     const salt = await bcrypt.genSalt(10);
-                    const hashedPassword = await bcrypt.hash(data.password || '123456', salt);
+                    const hashedPassword = await bcrypt.hash(trimmedPassword !== '' ? data.password : '123456', salt);
                     await pool.query('INSERT INTO users (profil_pegawai_id, username, password) VALUES (?, ?, ?)', [
-                        id, data.username.trim(), hashedPassword
+                        id, trimmedUsername, hashedPassword
                     ]);
                 }
             }
@@ -456,7 +475,7 @@ const profilPegawaiController = {
             res.json({ success: true, message: 'Profile updated' });
         } catch (error) {
             console.error('Error updating profile:', error);
-            res.status(500).json({ success: false, message: 'Failed to update profile' });
+            res.status(500).json({ success: false, message: `Failed to update profile: ${error.message}` });
         }
     },
 

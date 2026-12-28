@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AlertCircle } from 'lucide-react';
 
 export interface DuplicateFileInfo {
@@ -25,11 +25,26 @@ export const DuplicateFileModal: React.FC<DuplicateFileModalProps> = ({
     onReplace,
     zIndexClass = 'z-[20000]',
 }) => {
+    useEffect(() => {
+        if (!duplicateError) return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = prevOverflow;
+        };
+    }, [duplicateError]);
+
     if (!duplicateError) return null;
 
     return (
-        <div className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-300`}>
-            <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-md border border-rose-100 animate-in zoom-in-95 duration-300 overflow-hidden">
+        <div
+            onClick={() => { if (!replacing) onClose(); }}
+            className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-300`}
+        >
+            <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white rounded-[2rem] shadow-2xl w-full max-w-md border border-rose-100 animate-in zoom-in-95 duration-300 overflow-hidden"
+            >
                 <div className="bg-rose-50 p-8 flex flex-col items-center text-center gap-4">
                     <div className="w-20 h-20 bg-white rounded-3xl shadow-xl shadow-rose-100 flex items-center justify-center text-rose-500 mb-2">
                         <AlertCircle size={40} strokeWidth={2.5} />

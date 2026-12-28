@@ -32,6 +32,7 @@ export interface KksTatanan {
   warna_tema: string;
   urutan: number;
   total_indikator?: number;
+  total_tugas_opd?: number;
   total_diisi?: number;
   total_disetujui?: number;
   avg_skor?: number;
@@ -121,6 +122,8 @@ export interface KksLeaderboardOpd {
   total_indikator: number;
   total_diisi: number;
   total_bukti: number;
+  total_bukti_2025?: number;
+  total_bukti_2026?: number;
   total_disetujui: number;
   total_revisi: number;
   persentase_upload: number;
