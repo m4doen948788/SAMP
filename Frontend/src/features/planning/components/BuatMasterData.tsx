@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { api } from '@/src/services/api';
 import { Plus, Trash2, X, Check, Loader2, Search, Database, ArrowLeft, Edit2, ChevronDown, ChevronRight, Upload } from 'lucide-react';
+import { DuplicateFileModal, DuplicateFileInfo } from '@/src/components/modals/DuplicateFileModal';
 
 const PAGE_SIZES = [10, 20, 50, 100, 0];
 const MAX_VISIBLE_PAGES = 5;
@@ -423,6 +424,19 @@ const BuatMasterData = () => {
         }
     };
 
+    const [duplicateError, setDuplicateError] = useState<DuplicateFileInfo | null>(null);
+    const [replacingDuplicate, setReplacingDuplicate] = useState(false);
+
+    const buildUploadFormData = (item: { file: File; fileName: string; jenisDokumenId: number | string }, replaceDocId?: number) => {
+        const formData = new FormData();
+        formData.append('file', item.file, item.fileName.trim());
+        formData.append('jenis_dokumen_id', String(item.jenisDokumenId));
+        if (replaceDocId) {
+            formData.append('replace_doc_id', String(replaceDocId));
+        }
+        return formData;
+    };
+
     const handleUpload = async () => {
         if (uploadItems.length === 0) return;
 
@@ -439,14 +453,15 @@ const BuatMasterData = () => {
             for (let i = 0; i < uploadItems.length; i++) {
                 setUploadCurrentIndex(i + 1);
                 const item = uploadItems[i];
+                if (item.status === 'success') {
+                    successCount++;
+                    continue;
+                }
 
                 // Update specific item status to uploading
                 setUploadItems(prev => prev.map((it, idx) => idx === i ? { ...it, status: 'uploading' } : it));
 
-                const formData = new FormData();
-                formData.append('file', item.file, item.fileName.trim());
-                formData.append('jenis_dokumen_id', String(item.jenisDokumenId));
-
+                const formData = buildUploadFormData(item);
                 const res = await api.dokumen.upload(formData);
 
                 if (res.success) {
@@ -454,6 +469,10 @@ const BuatMasterData = () => {
                     setUploadItems(prev => prev.map((it, idx) => idx === i ? { ...it, status: 'success' } : it));
                 } else {
                     setUploadItems(prev => prev.map((it, idx) => idx === i ? { ...it, status: 'error' } : it));
+                    if (res.duplicate && res.existing_file) {
+                        setDuplicateError({ ...res.existing_file, queueIndex: i });
+                        return;
+                    }
                     throw new Error(res.message || 'Gagal upload salah satu file');
                 }
             }
@@ -466,6 +485,38 @@ const BuatMasterData = () => {
         } finally {
             setIsUploading(false);
             setUploadCurrentIndex(0);
+        }
+    };
+
+    const handleReplaceDuplicate = async () => {
+        if (!duplicateError || duplicateError.queueIndex === undefined) return;
+        const idx = duplicateError.queueIndex;
+        const item = uploadItems[idx];
+        if (!item) return;
+
+        setReplacingDuplicate(true);
+        try {
+            const res = await api.dokumen.upload(buildUploadFormData(item, duplicateError.id));
+            if (res.success) {
+                let allDone = false;
+                setUploadItems(prev => {
+                    const next = prev.map((it, i) => (i === idx ? { ...it, status: 'success' as const } : it));
+                    allDone = next.every(it => it.status === 'success');
+                    return next;
+                });
+                setDuplicateError(null);
+                alert(res.message || 'File lama berhasil digantikan & seluruh tautan diperbarui!');
+                if (allDone) {
+                    setShowUploadModal(false);
+                    setUploadItems([]);
+                }
+            } else {
+                alert(res.message || 'Gagal mengganti file lama');
+            }
+        } catch (err: any) {
+            alert(err?.message || 'Terjadi kesalahan saat mengganti file');
+        } finally {
+            setReplacingDuplicate(false);
         }
     };
 
@@ -984,6 +1035,12 @@ const BuatMasterData = () => {
                     {renderPageButtons(currentPage, totalPages, setCurrentPage)}
                 </div>
             )}
+            <DuplicateFileModal
+                duplicateError={duplicateError}
+                replacing={replacingDuplicate}
+                onClose={() => setDuplicateError(null)}
+                onReplace={handleReplaceDuplicate}
+            />
         </div>
     );
 };

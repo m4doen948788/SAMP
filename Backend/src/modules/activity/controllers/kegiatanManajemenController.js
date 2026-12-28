@@ -1,6 +1,7 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const pool = require('../../../config/db');
 const notificationService = require('../../system/services/notificationService');
 
@@ -476,13 +477,16 @@ const create = async (req, res) => {
             const nama_file = file.originalname;
             const filePath = '/uploads/kegiatan/' + file.filename;
             const ukuran = file.size;
+            const hashHex = file.path && fs.existsSync(file.path)
+                ? crypto.createHash('md5').update(fs.readFileSync(file.path)).digest('hex')
+                : null;
             const jenis_id = (jd_ids[fieldType] || jd_ids[file.fieldname]) || null;
             const finalJenisId = (jenis_id === "" || jenis_id === "null" || jenis_id === undefined) ? null : jenis_id;
 
             const [queryResult] = await connection.query(
-                `INSERT INTO dokumen_upload (nama_file, path, ukuran, jenis_dokumen_id, uploaded_by)
-                 VALUES (?, ?, ?, ?, ?)`,
-                [nama_file, filePath, ukuran, finalJenisId, created_by]
+                `INSERT INTO dokumen_upload (nama_file, nama_asli_unggah, path, ukuran, hash, jenis_dokumen_id, uploaded_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                [nama_file, nama_file, filePath, ukuran, hashHex, finalJenisId, created_by]
             );
             
             const newDocId = queryResult.insertId;
@@ -1095,13 +1099,16 @@ const update = async (req, res) => {
             const nama_file = file.originalname;
             const filePath = '/uploads/kegiatan/' + file.filename;
             const ukuran = file.size;
+            const hashHex = file.path && fs.existsSync(file.path)
+                ? crypto.createHash('md5').update(fs.readFileSync(file.path)).digest('hex')
+                : null;
             const jenis_id = (jd_ids[fieldType] || jd_ids[file.fieldname]) || null;
             const finalJenisId = (jenis_id === "" || jenis_id === "null" || jenis_id === undefined) ? null : jenis_id;
 
             const [queryResult] = await connection.query(
-                `INSERT INTO dokumen_upload (nama_file, path, ukuran, jenis_dokumen_id, uploaded_by)
-                 VALUES (?, ?, ?, ?, ?)`,
-                [nama_file, filePath, ukuran, finalJenisId, updated_by]
+                `INSERT INTO dokumen_upload (nama_file, nama_asli_unggah, path, ukuran, hash, jenis_dokumen_id, uploaded_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                [nama_file, nama_file, filePath, ukuran, hashHex, finalJenisId, updated_by]
             );
             
             const newDocId = queryResult.insertId;

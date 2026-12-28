@@ -545,6 +545,24 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     updateActiveItem({ jenisId: val });
   };
 
+  const buildSkpUploadFormData = (item: any, replaceDocId?: number) => {
+    const formData = new FormData();
+    formData.append('file', item.file);
+    formData.append('nama_file', item.namaVisual.trim() + item.ekstensi);
+    formData.append('jenis_dokumen_id', item.jenisId);
+    if (item.tematikIds.length > 0) {
+      formData.append('tematik_ids', item.tematikIds.join(','));
+    }
+    if (item.bidangUrusanIds && item.bidangUrusanIds.length > 0) {
+      formData.append('bidang_urusan_ids', item.bidangUrusanIds.join(','));
+    }
+    formData.append('is_private', item.isPrivate ? 'true' : 'false');
+    if (replaceDocId) {
+      formData.append('replace_doc_id', String(replaceDocId));
+    }
+    return formData;
+  };
+
   const handleUpload = async () => {
     if (uploadQueue.length === 0) return;
 
@@ -568,17 +586,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         });
 
         try {
-            const formData = new FormData();
-            formData.append('file', item.file);
-            formData.append('nama_file', item.namaVisual.trim() + item.ekstensi);
-            formData.append('jenis_dokumen_id', item.jenisId);
-            if (item.tematikIds.length > 0) {
-                formData.append('tematik_ids', item.tematikIds.join(','));
-            }
-            if (item.bidangUrusanIds && item.bidangUrusanIds.length > 0) {
-                formData.append('bidang_urusan_ids', item.bidangUrusanIds.join(','));
-            }
-            formData.append('is_private', item.isPrivate ? 'true' : 'false');
+            const formData = buildSkpUploadFormData(item);
 
             const res = await api.dokumen.uploadWithProgress(formData, (percent) => {
                 setUploadQueue(prev => {
@@ -623,7 +631,7 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                     return next;
                 });
                 if (res.duplicate) {
-                    setDuplicateError(res.existing_file);
+                    setDuplicateError({ ...res.existing_file, queueIndex: i });
                 }
             }
         } catch (err: any) {
@@ -645,6 +653,69 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
         setTargetPegawaiId(null);
         setTargetKategori(null);
         setTargetTahun(null);
+    }
+  };
+
+  const handleReplaceDuplicate = async () => {
+    if (!duplicateError || duplicateError.queueIndex === undefined) return;
+    const idx = duplicateError.queueIndex;
+    const item = uploadQueue[idx];
+    if (!item) return;
+
+    setReplacingDuplicate(true);
+    try {
+      const formData = buildSkpUploadFormData(item, duplicateError.id);
+      const res = await api.dokumen.uploadWithProgress(formData, (percent) => {
+        setUploadQueue(prev => {
+          const next = [...prev];
+          if (next[idx]) next[idx].progress = percent;
+          return next;
+        });
+      });
+
+      if (res.success && res.data) {
+        setUploadQueue(prev => {
+          const next = [...prev];
+          if (next[idx]) {
+            next[idx].status = 'success';
+            next[idx].progress = 100;
+            next[idx].errorMsg = undefined;
+          }
+          return next;
+        });
+
+        if (targetPegawaiId && targetTahun && targetKategori) {
+          await savePegawaiSkpDoc(
+            targetPegawaiId,
+            res.data.nama_file,
+            res.data.id,
+            targetTahun,
+            targetKategori,
+            selectedBidangId || currentUser?.bidang_id || 1,
+            targetKategori === 'pendukung' ? modalMonth : null
+          );
+          if (isSupervisor && targetPegawaiId !== currentUserPegawaiId) {
+            setTimeout(() => {
+              handleConsolidateSubordinatesDocs(true);
+            }, 400);
+          }
+        }
+
+        setDuplicateError(null);
+        alert(res.message || 'File lama berhasil digantikan & seluruh tautan diperbarui!');
+        setIsUploadModalOpen(false);
+        setUploadQueue([]);
+        setActiveUploadIdx(-1);
+        setTargetPegawaiId(null);
+        setTargetKategori(null);
+        setTargetTahun(null);
+      } else {
+        alert(res.message || 'Gagal mengganti file lama');
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Terjadi kesalahan saat mengganti file');
+    } finally {
+      setReplacingDuplicate(false);
     }
   };
 
@@ -707,7 +778,11 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
     id: number;
     nama_file_saat_ini: string;
     nama_asli_unggah: string;
+    is_same_content?: boolean;
+    can_replace?: boolean;
+    queueIndex?: number;
   } | null>(null);
+  const [replacingDuplicate, setReplacingDuplicate] = useState(false);
 
   // Header dropdown state
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
@@ -6234,17 +6309,35 @@ export default function SkpSummary({ isPublic = false }: { isPublic?: boolean })
                   <span className="text-xs font-bold text-slate-700 break-all">{duplicateError.nama_file_saat_ini}</span>
                 </div>
               </div>
-              <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mt-2 animate-pulse">
-                Hubungi admin instansi Anda
-              </p>
+              {duplicateError.can_replace ? (
+                <p className="text-[11px] font-medium text-slate-600 leading-relaxed mt-1 px-2">
+                  Anda dapat mengganti file lama dengan file baru ini. File lama akan dipindahkan ke tempat sampah dan seluruh tautan (Kegiatan, SKP, Logbook, Surat) akan otomatis diperbarui beserta riwayatnya.
+                </p>
+              ) : (
+                <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mt-2 animate-pulse">
+                  {duplicateError.is_same_content
+                    ? 'Isi file sama persis dengan dokumen yang ada'
+                    : 'Hubungi admin instansi Anda'}
+                </p>
+              )}
             </div>
-            <div className="p-6">
+            <div className="p-6 flex gap-2">
               <button 
                 onClick={() => setDuplicateError(null)}
-                className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-slate-800 transition-all active:scale-[0.98] shadow-xl shadow-slate-200"
+                disabled={replacingDuplicate}
+                className="flex-1 py-4 bg-slate-200 text-slate-700 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-slate-300 transition-all active:scale-[0.98] disabled:opacity-50"
               >
                 Mengerti
               </button>
+              {duplicateError.can_replace && (
+                <button 
+                  onClick={handleReplaceDuplicate}
+                  disabled={replacingDuplicate}
+                  className="flex-1 py-4 bg-rose-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-rose-700 transition-all active:scale-[0.98] shadow-xl shadow-rose-600/20 disabled:opacity-50"
+                >
+                  {replacingDuplicate ? 'Mengganti...' : 'Ganti File Lama'}
+                </button>
+              )}
             </div>
           </div>
         </div>

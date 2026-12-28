@@ -3,6 +3,7 @@ const router = express.Router();
 const ctrl = require('../controllers/dokumenController');
 const { verifyToken } = require('../../../config/authMiddleware');
 
+router.post('/check-duplicate', ctrl.checkUploadFile, ctrl.checkDuplicate);
 router.post('/upload', ctrl.uploadFile, ctrl.processUpload);
 router.get('/download-by-path', verifyToken, ctrl.downloadByPath);
 router.get('/download/:id', verifyToken, ctrl.downloadFile);

@@ -123,16 +123,202 @@ const uploadFile = (req, res, next) => {
     });
 };
 
+// Check if user is authorized to modify/replace a document
+const checkDocAccess = (user, doc) => {
+    if (!user) return true;
+    const userRole = user.tipe_user_id;
+    const isSuperadmin = userRole === 1;
+    const isAgencyLevel = [2, 5, 7, 8].includes(userRole);
+    const isDivisionLevel = [4, 6, 9, 10].includes(userRole);
+    if (isSuperadmin || isAgencyLevel || doc.uploaded_by === user.id) return true;
+    if (isDivisionLevel && doc.uploader_bidang_id === user.bidang_id) return true;
+    return false;
+};
+
+// Save bidang urusan and tematik tags for a document
+const saveDocTags = async (conn, docId, bidangUrusanIds, tematikIds) => {
+    if (bidangUrusanIds) {
+        const urusanIds = Array.isArray(bidangUrusanIds)
+            ? bidangUrusanIds
+            : String(bidangUrusanIds).split(',').map(s => s.trim()).filter(Boolean);
+        for (const uId of urusanIds) {
+            await conn.query('INSERT INTO dokumen_bidang_urusan (dokumen_id, bidang_urusan_id) VALUES (?, ?)', [docId, uId]);
+        }
+    }
+    if (tematikIds) {
+        const tags = Array.isArray(tematikIds)
+            ? tematikIds
+            : String(tematikIds).split(',').map(s => s.trim()).filter(Boolean);
+        for (const tId of tags) {
+            await conn.query('INSERT INTO dokumen_tematik (dokumen_id, tematik_id, kegiatan_id) VALUES (?, ?, 0)', [docId, tId]);
+        }
+    }
+};
+
+// Migrate all links from oldDoc to newDocId, log history on each linked module, and soft-delete oldDoc
+const migrateDocumentLinksAndTrashOld = async (conn, { oldDoc, newDocId, newNamaFile, newFilePath, user }) => {
+    const oldDocId = oldDoc.id;
+    const userId = user ? user.id : null;
+    const userNama = user?.nama_lengkap || user?.username || 'User';
+    const affectedKegiatanIds = new Set();
+
+    // 1. Kegiatan Utama (kegiatan_manajemen primary slots)
+    const [kegiatanPrimaryRows] = await conn.query(`
+        SELECT id, surat_undangan_masuk_id, surat_undangan_keluar_id, bahan_desk_id, paparan_id
+        FROM kegiatan_manajemen
+        WHERE surat_undangan_masuk_id = ? OR surat_undangan_keluar_id = ? OR bahan_desk_id = ? OR paparan_id = ?
+    `, [oldDocId, oldDocId, oldDocId, oldDocId]);
+
+    if (kegiatanPrimaryRows.length > 0) {
+        kegiatanPrimaryRows.forEach(r => affectedKegiatanIds.add(r.id));
+        await conn.query(`
+            UPDATE kegiatan_manajemen SET
+                surat_undangan_masuk = CASE WHEN surat_undangan_masuk_id = ? THEN ? ELSE surat_undangan_masuk END,
+                surat_undangan_masuk_id = CASE WHEN surat_undangan_masuk_id = ? THEN ? ELSE surat_undangan_masuk_id END,
+                surat_undangan_keluar = CASE WHEN surat_undangan_keluar_id = ? THEN ? ELSE surat_undangan_keluar END,
+                surat_undangan_keluar_id = CASE WHEN surat_undangan_keluar_id = ? THEN ? ELSE surat_undangan_keluar_id END,
+                bahan_desk = CASE WHEN bahan_desk_id = ? THEN ? ELSE bahan_desk END,
+                bahan_desk_id = CASE WHEN bahan_desk_id = ? THEN ? ELSE bahan_desk_id END,
+                paparan = CASE WHEN paparan_id = ? THEN ? ELSE paparan END,
+                paparan_id = CASE WHEN paparan_id = ? THEN ? ELSE paparan_id END
+            WHERE surat_undangan_masuk_id = ? OR surat_undangan_keluar_id = ? OR bahan_desk_id = ? OR paparan_id = ?
+        `, [
+            oldDocId, newFilePath, oldDocId, newDocId,
+            oldDocId, newFilePath, oldDocId, newDocId,
+            oldDocId, newFilePath, oldDocId, newDocId,
+            oldDocId, newFilePath, oldDocId, newDocId,
+            oldDocId, oldDocId, oldDocId, oldDocId
+        ]);
+    }
+
+    // 2. Lampiran Kegiatan (kegiatan_manajemen_dokumen)
+    const [kegiatanLampiranRows] = await conn.query(
+        'SELECT DISTINCT kegiatan_id FROM kegiatan_manajemen_dokumen WHERE dokumen_id = ?',
+        [oldDocId]
+    );
+    if (kegiatanLampiranRows.length > 0) {
+        kegiatanLampiranRows.forEach(r => affectedKegiatanIds.add(r.kegiatan_id));
+        await conn.query(
+            'UPDATE kegiatan_manajemen_dokumen SET dokumen_id = ?, nama_file = ?, path = ? WHERE dokumen_id = ?',
+            [newDocId, newNamaFile, newFilePath, oldDocId]
+        );
+    }
+
+    // Log history for all affected Kegiatan
+    for (const kId of affectedKegiatanIds) {
+        await conn.query(
+            'INSERT INTO kegiatan_edit_history (kegiatan_id, user_id, aksi, keterangan) VALUES (?, ?, ?, ?)',
+            [kId, userId, 'edit', `Lampiran "${oldDoc.nama_file}" diganti otomatis dengan file baru "${newNamaFile}" oleh ${userNama}.`]
+        );
+    }
+
+    // 3. Logbook Pegawai (kegiatan_harian_pegawai.lampiran_kegiatan)
+    const [logbookRows] = await conn.query(
+        'SELECT id, lampiran_kegiatan FROM kegiatan_harian_pegawai WHERE FIND_IN_SET(?, lampiran_kegiatan)',
+        [oldDocId]
+    );
+    for (const lb of logbookRows) {
+        const updatedIds = String(lb.lampiran_kegiatan || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+            .map(idStr => (idStr === String(oldDocId) ? String(newDocId) : idStr));
+        const deduplicated = [...new Set(updatedIds)].join(',');
+        await conn.query(
+            'UPDATE kegiatan_harian_pegawai SET lampiran_kegiatan = ? WHERE id = ?',
+            [deduplicated, lb.id]
+        );
+    }
+
+    // 4. SKP Pegawai (skp_pegawai_docs) + skp_edit_history
+    const [affectedSkp] = await conn.query(`
+        SELECT s.id, s.pegawai_id, s.tahun, s.bidang_id, s.kategori, s.bulan, s.butir_skp, p.nama AS pegawai_nama
+        FROM skp_pegawai_docs s
+        LEFT JOIN profil_pegawai p ON s.pegawai_id = p.id
+        WHERE s.doc_id = ?
+    `, [oldDocId]);
+
+    if (affectedSkp.length > 0) {
+        await conn.query('UPDATE skp_pegawai_docs SET doc_id = ? WHERE doc_id = ?', [newDocId, oldDocId]);
+        const monthNames = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+        for (const skp of affectedSkp) {
+            const pegawaiLabel = skp.pegawai_nama || `Pegawai #${skp.pegawai_id}`;
+            let logKeterangan = '';
+            if (skp.kategori === 'pendukung') {
+                const mName = skp.bulan ? monthNames[skp.bulan - 1] : '';
+                logKeterangan = `Dokumen pendukung "${oldDoc.nama_file}" pada SKP ${pegawaiLabel} bulan ${mName} diganti otomatis dengan file baru "${newNamaFile}" oleh ${userNama}`;
+            } else {
+                const katName = skp.kategori === 'perencanaan' ? 'Perencanaan' : 'Penilaian Akhir';
+                logKeterangan = `Dokumen "${oldDoc.nama_file}" pada SKP ${pegawaiLabel} (${katName}) diganti otomatis dengan file baru "${newNamaFile}" oleh ${userNama}`;
+            }
+            await conn.query(`
+                INSERT INTO skp_edit_history
+                (pegawai_id, user_id, tahun, bidang_id, kategori, bulan, butir_skp, aksi, keterangan)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `, [skp.pegawai_id, userId || 0, skp.tahun, skp.bidang_id, skp.kategori, skp.bulan || null, skp.butir_skp || null, 'edit', logKeterangan]);
+        }
+    }
+
+    // 5. Surat (surat.dokumen_id) + surat_edit_history
+    const [affectedSurat] = await conn.query(
+        'SELECT id FROM surat WHERE dokumen_id = ? AND is_deleted = 0',
+        [oldDocId]
+    );
+    if (affectedSurat.length > 0) {
+        await conn.query(
+            'UPDATE surat SET dokumen_id = ? WHERE dokumen_id = ? AND is_deleted = 0',
+            [newDocId, oldDocId]
+        );
+        for (const s of affectedSurat) {
+            await conn.query(
+                'INSERT INTO surat_edit_history (surat_id, user_id, aksi, keterangan) VALUES (?, ?, ?, ?)',
+                [s.id, userId, 'edit', `Berkas fisik "${oldDoc.nama_file}" diganti otomatis dengan file baru "${newNamaFile}" oleh ${userNama}.`]
+            );
+        }
+    }
+
+    // 6. Soft delete old document to Trash (without unlinking, since links are migrated)
+    await conn.query(
+        'UPDATE dokumen_upload SET is_deleted = 1, deleted_at = NOW(), deleted_by = ? WHERE id = ?',
+        [userId, oldDocId]
+    );
+    await conn.query(
+        'INSERT INTO dokumen_edit_history (dokumen_id, user_id, aksi, keterangan) VALUES (?, ?, ?, ?)',
+        [oldDocId, userId, 'delete', `Dokumen digantikan dengan file baru "${newNamaFile}" (ID: ${newDocId}) dan dipindahkan ke tempat sampah oleh ${userNama}`]
+    );
+    await conn.query(
+        'INSERT INTO dokumen_edit_history (dokumen_id, user_id, aksi, keterangan) VALUES (?, ?, ?, ?)',
+        [newDocId, userId, 'upload', `File diupload untuk menggantikan dokumen lama "${oldDoc.nama_file}" (ID: ${oldDocId}) oleh ${userNama}`]
+    );
+
+    return {
+        kegiatan: affectedKegiatanIds.size,
+        skp: affectedSkp.length,
+        logbook: logbookRows.length,
+        surat: affectedSurat.length
+    };
+};
+
 // Process the uploaded file
 const processUpload = async (req, res) => {
     let newDocId = null;
+    let conn = null;
+    const unlinkTempFile = (absPath) => {
+        if (absPath && fs.existsSync(absPath)) {
+            fs.unlinkSync(absPath);
+        }
+    };
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, message: 'Tidak ada file yang diupload' });
         }
 
-        const { jenis_dokumen_id, nama_file: custom_nama, bidang_urusan_ids, is_private } = req.body;
+        const { jenis_dokumen_id, nama_file: custom_nama, bidang_urusan_ids, tematik_ids, is_private, replace_doc_id } = req.body;
         if (!jenis_dokumen_id) {
+            unlinkTempFile(path.join(__dirname, '../../../../uploads/', req.file.filename));
             return res.status(400).json({ success: false, message: 'Jenis dokumen wajib dipilih' });
         }
 
@@ -148,32 +334,104 @@ const processUpload = async (req, res) => {
         const fileBuffer = fs.readFileSync(absolutePath);
         const hashHex = crypto.createHash('md5').update(fileBuffer).digest('hex');
 
-        // CHECK FOR DUPLICATES (Strict Blocking)
-        // Check both hash and final filename (including extension)
-        const [existing] = await pool.query(
-            'SELECT id, nama_file, nama_asli_unggah FROM dokumen_upload WHERE (nama_file = ? OR hash = ?) AND is_deleted = 0 LIMIT 1',
-            [finalNamaFile, hashHex]
-        );
+        // CHECK FOR DUPLICATES (Strict Blocking unless replacing an existing doc)
+        const [existingList] = await pool.query(`
+            SELECT d.id, d.nama_file, d.nama_asli_unggah, d.hash, d.path, d.uploaded_by, pp.bidang_id as uploader_bidang_id
+            FROM dokumen_upload d
+            LEFT JOIN users u ON d.uploaded_by = u.id
+            LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
+            WHERE (d.nama_file = ? OR d.hash = ?) AND d.is_deleted = 0
+        `, [finalNamaFile, hashHex]);
 
-        if (existing.length > 0) {
-            // Get the database path of the existing record to verify physical existence
-            const [fullDoc] = await pool.query('SELECT path FROM dokumen_upload WHERE id = ?', [existing[0].id]);
-            const existingAbsolutePath = path.join(__dirname, '../../../../', fullDoc[0].path);
+        const replaceIdNum = replace_doc_id ? Number(replace_doc_id) : null;
+
+        if (existingList.length > 0) {
+            const hashMatchDoc = existingList.find(d => d.hash && d.hash === hashHex);
+            const targetDoc = replaceIdNum
+                ? existingList.find(d => d.id === replaceIdNum)
+                : (hashMatchDoc || existingList[0]);
+
+            // If user requested replacement, check for content-hash conflicts with OTHER active docs
+            if (replaceIdNum) {
+                const otherHashConflict = existingList.find(d => d.id !== replaceIdNum && d.hash && d.hash === hashHex);
+                if (!targetDoc) {
+                    unlinkTempFile(absolutePath);
+                    return res.status(404).json({ success: false, message: 'Dokumen lama yang akan diganti tidak ditemukan atau sudah dihapus.' });
+                }
+                if (otherHashConflict) {
+                    unlinkTempFile(absolutePath);
+                    return res.status(409).json({
+                        success: false,
+                        duplicate: true,
+                        message: 'Isi file sama persis dengan dokumen lain yang sudah ada di sistem',
+                        existing_file: {
+                            id: otherHashConflict.id,
+                            nama_file_saat_ini: otherHashConflict.nama_file,
+                            nama_asli_unggah: otherHashConflict.nama_asli_unggah || otherHashConflict.nama_file,
+                            is_same_content: true,
+                            can_replace: checkDocAccess(req.user, otherHashConflict)
+                        }
+                    });
+                }
+
+                if (!checkDocAccess(req.user, targetDoc)) {
+                    unlinkTempFile(absolutePath);
+                    return res.status(403).json({ success: false, message: 'Anda tidak memiliki otorisasi untuk mengganti dokumen ini.' });
+                }
+
+                // Perform atomic replace: insert new doc, migrate all links & log history, soft-delete old doc
+                conn = await pool.getConnection();
+                await conn.beginTransaction();
+
+                const uploaded_by = req.user ? req.user.id : null;
+                const [insertRes] = await conn.query(
+                    'INSERT INTO dokumen_upload (nama_file, nama_asli_unggah, path, ukuran, hash, jenis_dokumen_id, uploaded_by, is_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    [finalNamaFile, fileOriginalName, filePath, ukuran, hashHex, jenis_dokumen_id, uploaded_by, isPrivateVal]
+                );
+                newDocId = insertRes.insertId;
+
+                await saveDocTags(conn, newDocId, bidang_urusan_ids, tematik_ids);
+                const migratedLinks = await migrateDocumentLinksAndTrashOld(conn, {
+                    oldDoc: targetDoc,
+                    newDocId,
+                    newNamaFile: finalNamaFile,
+                    newFilePath: filePath,
+                    user: req.user
+                });
+
+                await conn.commit();
+                return res.status(201).json({
+                    success: true,
+                    replaced: true,
+                    message: 'File lama berhasil digantikan & seluruh tautan diperbarui secara otomatis',
+                    data: {
+                        id: newDocId,
+                        nama_file: finalNamaFile,
+                        path: filePath,
+                        replaced_doc_id: targetDoc.id,
+                        migrated_links: migratedLinks
+                    }
+                });
+            }
+
+            // Standard duplicate handling (no replace_doc_id provided)
+            const existingAbsolutePath = path.join(__dirname, '../../../../', targetDoc.path);
             const existsOnDisk = fs.existsSync(existingAbsolutePath);
 
             if (existsOnDisk) {
-                // Delete the temporary uploaded file
-                if (fs.existsSync(absolutePath)) {
-                    fs.unlinkSync(absolutePath);
-                }
-                return res.status(409).json({ 
-                    success: false, 
+                unlinkTempFile(absolutePath);
+                const isSameContent = Boolean(targetDoc.hash && targetDoc.hash === hashHex);
+                const canReplace = checkDocAccess(req.user, targetDoc);
+                return res.status(409).json({
+                    success: false,
                     duplicate: true,
                     message: 'File yang sama telah ada di sistem',
                     existing_file: {
-                        id: existing[0].id,
-                        nama_file_saat_ini: existing[0].nama_file,
-                        nama_asli_unggah: existing[0].nama_asli_unggah || existing[0].nama_file
+                        id: targetDoc.id,
+                        nama_file_saat_ini: targetDoc.nama_file,
+                        nama_asli_unggah: targetDoc.nama_asli_unggah || targetDoc.nama_file,
+                        is_same_content: isSameContent,
+                        can_replace: canReplace
                     }
                 });
             } else {
@@ -181,35 +439,25 @@ const processUpload = async (req, res) => {
                 const uploaded_by = req.user ? req.user.id : null;
                 await pool.query(
                     'UPDATE dokumen_upload SET nama_file = ?, nama_asli_unggah = ?, path = ?, ukuran = ?, hash = ?, uploaded_by = ?, is_private = ? WHERE id = ?',
-                    [finalNamaFile, fileOriginalName, filePath, ukuran, hashHex, uploaded_by, isPrivateVal, existing[0].id]
+                    [finalNamaFile, fileOriginalName, filePath, ukuran, hashHex, uploaded_by, isPrivateVal, targetDoc.id]
                 );
 
-                // Clean old bidang urusan association
-                await pool.query('DELETE FROM dokumen_bidang_urusan WHERE dokumen_id = ?', [existing[0].id]);
-                
-                // Insert new ones
-                if (bidang_urusan_ids) {
-                    const urusanIds = Array.isArray(bidang_urusan_ids) 
-                        ? bidang_urusan_ids 
-                        : String(bidang_urusan_ids).split(',').map(s => s.trim()).filter(Boolean);
-                    
-                    for (const uId of urusanIds) {
-                        await pool.query('INSERT INTO dokumen_bidang_urusan (dokumen_id, bidang_urusan_id) VALUES (?, ?)', [existing[0].id, uId]);
-                    }
-                }
+                // Clean old bidang urusan association & insert new ones
+                await pool.query('DELETE FROM dokumen_bidang_urusan WHERE dokumen_id = ?', [targetDoc.id]);
+                await saveDocTags(pool, targetDoc.id, bidang_urusan_ids, null);
 
                 // Record history
                 const userNama = req.user?.nama_lengkap || 'User';
                 await pool.query(
                     'INSERT INTO dokumen_edit_history (dokumen_id, user_id, aksi, keterangan) VALUES (?, ?, ?, ?)',
-                    [existing[0].id, uploaded_by, 'edit', `Berkas diunggah ulang untuk memulihkan rujukan fisik yang hilang oleh ${userNama}`]
+                    [targetDoc.id, uploaded_by, 'edit', `Berkas diunggah ulang untuk memulihkan rujukan fisik yang hilang oleh ${userNama}`]
                 );
 
-                return res.json({ 
-                    success: true, 
+                return res.json({
+                    success: true,
                     message: 'Berkas berhasil dipulihkan & ditautkan kembali secara otomatis',
                     data: {
-                        id: existing[0].id,
+                        id: targetDoc.id,
                         nama_file: finalNamaFile,
                         path: filePath
                     }
@@ -233,29 +481,8 @@ const processUpload = async (req, res) => {
             [newDocId, uploaded_by, 'upload', 'File diupload pertama kali']
         );
 
-        // Save bidang urusan tags if provided
-        if (bidang_urusan_ids) {
-            const urusanIds = Array.isArray(bidang_urusan_ids) 
-                ? bidang_urusan_ids 
-                : String(bidang_urusan_ids).split(',').map(s => s.trim()).filter(Boolean);
-            
-            for (const uId of urusanIds) {
-                await pool.query('INSERT INTO dokumen_bidang_urusan (dokumen_id, bidang_urusan_id) VALUES (?, ?)', [newDocId, uId]);
-            }
-        }
-
-        // Save tematik tags if provided
-        let { tematik_ids } = req.body;
-        if (tematik_ids) {
-            // Handle both array and comma-separated string
-            const tags = Array.isArray(tematik_ids) 
-                ? tematik_ids 
-                : String(tematik_ids).split(',').map(s => s.trim()).filter(Boolean);
-            
-            for (const tId of tags) {
-                await pool.query('INSERT INTO dokumen_tematik (dokumen_id, tematik_id, kegiatan_id) VALUES (?, ?, 0)', [newDocId, tId]);
-            }
-        }
+        // Save bidang urusan and tematik tags if provided
+        await saveDocTags(pool, newDocId, bidang_urusan_ids, tematik_ids);
 
         res.status(201).json({
             success: true,
@@ -267,18 +494,19 @@ const processUpload = async (req, res) => {
             }
         });
     } catch (err) {
+        if (conn) {
+            try { await conn.rollback(); } catch (_) {}
+        }
         // Cleanup file and record if DB insert or tagging fails
         if (req.file) {
-            const fs = require('fs');
-            const absolutePath = path.join(__dirname, '../../../../uploads/', req.file.filename);
-            if (fs.existsSync(absolutePath)) {
-                fs.unlinkSync(absolutePath);
-            }
+            unlinkTempFile(path.join(__dirname, '../../../../uploads/', req.file.filename));
         }
-        if (newDocId) {
+        if (newDocId && !conn) {
             await pool.query('DELETE FROM dokumen_upload WHERE id = ?', [newDocId]);
         }
         res.status(500).json({ success: false, message: err.message });
+    } finally {
+        if (conn) conn.release();
     }
 };
 
@@ -1645,8 +1873,86 @@ const downloadByPath = async (req, res) => {
     }
 };
 
+// Middleware to handle in-memory file check (no disk write)
+const uploadMemory = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 50 * 1024 * 1024 }
+}).single('file');
+
+const checkUploadFile = (req, res, next) => {
+    uploadMemory(req, res, function (err) {
+        if (err instanceof multer.MulterError) {
+            return res.status(400).json({ success: false, message: 'Check file error: ' + err.message });
+        } else if (err) {
+            return res.status(400).json({ success: false, message: err.message });
+        }
+        next();
+    });
+};
+
+// Check if a file already exists in dokumen_upload (by formatted name or MD5 hash)
+const checkDuplicate = async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'Tidak ada file yang diperiksa' });
+        }
+        const finalNamaFile = formatFilename(req.body?.nama_file || req.file.originalname);
+        const hashHex = crypto.createHash('md5').update(req.file.buffer).digest('hex');
+
+        const [existingList] = await pool.query(`
+            SELECT d.id, d.nama_file, d.nama_asli_unggah, d.hash, d.path, d.uploaded_by, pp.bidang_id as uploader_bidang_id
+            FROM dokumen_upload d
+            LEFT JOIN users u ON d.uploaded_by = u.id
+            LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
+            WHERE (d.nama_file = ? OR d.hash = ?) AND d.is_deleted = 0
+        `, [finalNamaFile, hashHex]);
+
+        if (existingList.length === 0) {
+            return res.json({ success: true, duplicate: false });
+        }
+
+        const preferredIdsRaw = req.body?.preferred_doc_ids;
+        const preferredSet = new Set(
+            preferredIdsRaw
+                ? String(preferredIdsRaw).split(',').map(s => Number(s.trim())).filter(n => !isNaN(n) && n > 0)
+                : []
+        );
+
+        const hashMatchDoc = existingList.find(d => d.hash && d.hash === hashHex);
+        const preferredMatchDoc = preferredSet.size > 0
+            ? existingList.find(d => preferredSet.has(d.id))
+            : null;
+        const targetDoc = hashMatchDoc || preferredMatchDoc || existingList[0];
+        const existingAbsolutePath = path.join(__dirname, '../../../../', targetDoc.path);
+        if (!fs.existsSync(existingAbsolutePath)) {
+            return res.json({ success: true, duplicate: false });
+        }
+
+        const isSameContent = Boolean(targetDoc.hash && targetDoc.hash === hashHex);
+        const canReplace = checkDocAccess(req.user, targetDoc);
+
+        return res.json({
+            success: true,
+            duplicate: true,
+            message: 'File yang sama telah ada di sistem',
+            existing_file: {
+                id: targetDoc.id,
+                nama_file_saat_ini: targetDoc.nama_file,
+                nama_asli_unggah: targetDoc.nama_asli_unggah || targetDoc.nama_file,
+                path: targetDoc.path,
+                is_same_content: isSameContent,
+                can_replace: canReplace
+            }
+        });
+    } catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+};
+
 module.exports = { 
     uploadFile, 
+    checkUploadFile,
+    checkDuplicate,
     processUpload, 
     getAll, 
     remove, 

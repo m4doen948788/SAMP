@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api, API_URL } from '@/src/services/api';
 
 import { useAuth } from '@/src/contexts/AuthContext';
+import { DuplicateFileModal, DuplicateFileInfo } from '@/src/components/modals/DuplicateFileModal';
 import { 
     Mail, 
     Inbox, 
@@ -609,6 +610,8 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
     const [finalUploadFile, setFinalUploadFile] = useState<File | null>(null);
     const [finalFileName, setFinalFileName] = useState('');
     const [isProcessingUpload, setIsProcessingUpload] = useState(false);
+    const [duplicateError, setDuplicateError] = useState<DuplicateFileInfo | null>(null);
+    const [replacingDuplicate, setReplacingDuplicate] = useState(false);
     const [downloadingSuratId, setDownloadingSuratId] = useState<number | null>(null);
 
     const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -618,7 +621,7 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
         setFinalFileName(file.name.split('.').slice(0, -1).join('.'));
     };
 
-    const processUploadFinal = async () => {
+    const processUploadFinal = async (replaceDocId?: number) => {
         if (!finalUploadFile || !uploadingSuratId || !finalFileName.trim()) return;
 
         const surat = suratList.find(s => s.id === uploadingSuratId);
@@ -627,7 +630,9 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
         const finalJenisId = surat?.master_dokumen_id || matchedJenis?.id || fallbackJenis;
 
         try {
-            setIsProcessingUpload(true);
+            if (replaceDocId) setReplacingDuplicate(true);
+            else setIsProcessingUpload(true);
+
             const formData = new FormData();
             formData.append('file', finalUploadFile);
             
@@ -635,15 +640,21 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
             const finalSystemName = `${finalFileName}.${extension}`;
             formData.append('nama_file', finalSystemName);
             formData.append('jenis_dokumen_id', String(finalJenisId));
+            if (replaceDocId) {
+                formData.append('replace_doc_id', String(replaceDocId));
+            }
 
             const docRes = await api.dokumen.upload(formData);
             if (docRes.success) {
                 const docId = docRes.data.id;
                 await api.suratApprovals.uploadFinal(uploadingSuratId, docId);
-                toast.success('Dokumen final berhasil diunggah!');
+                toast.success(replaceDocId ? 'File lama digantikan & dokumen final berhasil diunggah!' : 'Dokumen final berhasil diunggah!');
+                setDuplicateError(null);
                 setFinalUploadFile(null);
                 setUploadingSuratId(null);
                 fetchSurat(); 
+            } else if (docRes.duplicate && docRes.existing_file) {
+                setDuplicateError(docRes.existing_file);
             } else {
                 toast.error(docRes.message || 'Gagal mengunggah dokumen');
             }
@@ -651,7 +662,8 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
             toast.error('Gagal mengunggah dokumen final');
         } finally {
             setIsProcessingUpload(false);
-            if (fileInputRef.current) fileInputRef.current.value = '';
+            setReplacingDuplicate(false);
+            if (!replaceDocId && fileInputRef.current) fileInputRef.current.value = '';
         }
     };
 
@@ -2301,7 +2313,7 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
                     setUploadingSuratId(null);
                     if (fileInputRef.current) fileInputRef.current.value = '';
                 }}
-                onConfirm={processUploadFinal}
+                onConfirm={() => processUploadFinal()}
                 file={finalUploadFile}
                 fileName={finalFileName}
                 setFileName={setFinalFileName}
@@ -2378,6 +2390,12 @@ export default function ManajemenSurat({ onNavigate }: ManajemenSuratProps) {
                 </div>
             </div>
         )}
+        <DuplicateFileModal
+            duplicateError={duplicateError}
+            replacing={replacingDuplicate}
+            onClose={() => setDuplicateError(null)}
+            onReplace={() => duplicateError && processUploadFinal(duplicateError.id)}
+        />
         </div>
     );
 }

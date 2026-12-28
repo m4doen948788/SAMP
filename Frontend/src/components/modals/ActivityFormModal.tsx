@@ -12,6 +12,7 @@ import { CollapsibleHierarchicalSelect } from '@/src/features/common/components/
 import { DocumentViewerModal } from './DocumentViewerModal';
 import { NotulensiEditorModal } from './NotulensiEditorModal';
 import { SuratRegistrationModal } from './SuratRegistrationModal';
+import { DuplicateFileModal, DuplicateFileInfo } from './DuplicateFileModal';
 
 interface ActivityDoc {
     id: number;
@@ -191,6 +192,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
         laporan: []
     });
 
+    const [localExistingDocs, setLocalExistingDocs] = useState<ActivityDoc[]>([]);
     const [removedDocIds, setRemovedDocIds] = useState<number[]>([]);
     const [docsToTrash, setDocsToTrash] = useState<number[]>([]);
     const [docsToUnlink, setDocsToUnlink] = useState<number[]>([]);
@@ -216,6 +218,8 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
     const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<{ doc: any, fieldId: string } | null>(null);
     const [isSuratModalOpen, setIsSuratModalOpen] = useState(false);
     const [duplicateError, setDuplicateError] = useState<any | null>(null);
+    const [duplicateFileError, setDuplicateFileError] = useState<(DuplicateFileInfo & { pendingFile: File; field: string }) | null>(null);
+    const [replacingDuplicateFile, setReplacingDuplicateFile] = useState(false);
     const [suratModalType, setSuratModalType] = useState<'masuk' | 'keluar' | 'internal'>('masuk');
     const [suratTriggerField, setSuratTriggerField] = useState<string | null>(null);
     const [urusanList, setUrusanList] = useState<UrusanData[]>([]);
@@ -295,6 +299,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                 }
 
                 const docs = Array.isArray(editingActivity.dokumen) ? editingActivity.dokumen : [];
+                setLocalExistingDocs(docs);
                 let initialLaporanDocId = docs.find(d => d.tipe_dokumen === 'laporan')?.dokumen_id 
                     ? String(docs.find(d => d.tipe_dokumen === 'laporan')?.dokumen_id) 
                     : '';
@@ -348,6 +353,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                     }
                 });
             } else {
+                setLocalExistingDocs([]);
                 const today = initialDate || getTodayLocalDate();
                 const defaultBidangId = (initialBidangId !== undefined && initialBidangId !== '' && initialBidangId !== 'all')
                     ? String(initialBidangId)
@@ -760,9 +766,29 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
         }, 150);
     }, []);
 
+    const resolveFieldJenisId = (field: string): string => {
+        if (formData.jenis_dokumen_ids[field]) return formData.jenis_dokumen_ids[field];
+        const searchNames: { [key: string]: string } = {
+            'surat_undangan_masuk': 'Surat Undangan Masuk',
+            'surat_undangan_keluar': 'Surat Undangan Keluar',
+            'surat_perintah': 'Surat Perintah',
+            'notulensi': 'Notulensi',
+            'paparan': 'Bahan Paparan',
+            'bahan_desk': 'Bahan Desk',
+            'laporan': 'Laporan'
+        };
+        const targetName = searchNames[field];
+        if (targetName) {
+            const match = masterDokumenList.find(d => d.dokumen.toLowerCase().includes(targetName.toLowerCase()));
+            if (match) return String(match.id);
+        }
+        return '';
+    };
+
     // Handlers
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, field: string) => {
+    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, field: string) => {
         const selectedFiles = Array.from(e.target.files || []);
+        if (e.target) e.target.value = '';
         
         const allowedTypes = [
             'application/pdf', 
@@ -793,37 +819,85 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
             return false;
         });
 
-        if (validFiles.length > 0) {
-            setFiles(prev => ({ ...prev, [field]: [...prev[field], ...validFiles] }));
+        if (validFiles.length === 0) return;
 
-            // NEW LOGIC: Automatically set jenis_dokumen_id for this field if not already set
+        const preferredDocIds = localExistingDocs.map(d => Number(d.dokumen_id || d.id)).filter(n => !isNaN(n) && n > 0);
+        const nonDuplicateFiles: File[] = [];
+        for (const file of validFiles) {
+            try {
+                const checkRes = await api.dokumen.checkDuplicate(file, undefined, preferredDocIds);
+                if (checkRes?.duplicate && checkRes?.existing_file) {
+                    setDuplicateFileError({ ...checkRes.existing_file, pendingFile: file, field });
+                    continue;
+                }
+            } catch (err) {
+                console.error('Duplicate check failed:', err);
+            }
+            nonDuplicateFiles.push(file);
+        }
+
+        if (nonDuplicateFiles.length > 0) {
+            setFiles(prev => ({ ...prev, [field]: [...prev[field], ...nonDuplicateFiles] }));
+
+            // Automatically set jenis_dokumen_id for this field if not already set
             if (!formData.jenis_dokumen_ids[field]) {
-                const searchNames: { [key: string]: string } = {
-                    'surat_undangan_masuk': 'Surat Undangan Masuk',
-                    'surat_undangan_keluar': 'Surat Undangan Keluar',
-                    'surat_perintah': 'Surat Perintah',
-                    'notulensi': 'Notulensi',
-                    'paparan': 'Bahan Paparan',
-                    'bahan_desk': 'Bahan Desk',
-                    'laporan': 'Laporan'
-                };
-                
-                const targetName = searchNames[field];
-                if (targetName) {
-                    const match = masterDokumenList.find(d => d.dokumen.toLowerCase().includes(targetName.toLowerCase()));
-                    if (match) {
-                        setFormData(prev => ({
-                            ...prev,
-                            jenis_dokumen_ids: {
-                                ...prev.jenis_dokumen_ids,
-                                [field]: String(match.id)
-                            }
-                        }));
-                    }
+                const matchedId = resolveFieldJenisId(field);
+                if (matchedId) {
+                    setFormData(prev => ({
+                        ...prev,
+                        jenis_dokumen_ids: {
+                            ...prev.jenis_dokumen_ids,
+                            [field]: matchedId
+                        }
+                    }));
                 }
             }
         }
-        if (e.target) e.target.value = '';
+    };
+
+    const handleReplaceDuplicateFile = async () => {
+        if (!duplicateFileError) return;
+        const { pendingFile, field, id: oldDocId } = duplicateFileError;
+        const jenisId = resolveFieldJenisId(field) || String(masterDokumenList[0]?.id || 1);
+
+        setReplacingDuplicateFile(true);
+        try {
+            const fd = new FormData();
+            fd.append('file', pendingFile);
+            fd.append('jenis_dokumen_id', jenisId);
+            fd.append('replace_doc_id', String(oldDocId));
+
+            const res = await api.dokumen.upload(fd);
+            if (res.success && res.data) {
+                const wasAlreadyInActivity = localExistingDocs.some(d => Number(d.dokumen_id || d.id) === oldDocId);
+                if (wasAlreadyInActivity) {
+                    setLocalExistingDocs(prev => prev.map(d =>
+                        Number(d.dokumen_id || d.id) === oldDocId
+                            ? { ...d, dokumen_id: res.data.id, nama_file: res.data.nama_file, path: res.data.path }
+                            : d
+                    ));
+                } else {
+                    setSelectedLibraryDocs(prev => {
+                        const curr = prev[field] || [];
+                        if (curr.some((d: any) => d.id === res.data.id)) return prev;
+                        return {
+                            ...prev,
+                            [field]: [...curr, { id: res.data.id, nama_file: res.data.nama_file, path: res.data.path }]
+                        };
+                    });
+                }
+                setDuplicateFileError(null);
+                alert(res.message || 'File lama berhasil digantikan & seluruh tautan diperbarui!');
+            } else if (res.duplicate && res.existing_file) {
+                setDuplicateFileError({ ...res.existing_file, pendingFile, field });
+            } else {
+                alert(res.message || 'Gagal mengganti file lama');
+            }
+        } catch (err: any) {
+            alert(err?.message || 'Terjadi kesalahan saat mengganti file');
+        } finally {
+            setReplacingDuplicateFile(false);
+        }
     };
 
     const removeFile = (field: string, index: number) => {
@@ -989,7 +1063,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
         // Check mandatory document types
         for (const field of ['bahan_desk', 'laporan']) {
             const hasFiles = 
-                (editingActivity?.dokumen.filter(d => d.tipe_dokumen === field && !removedDocIds.includes(d.id)).length || 0) > 0 ||
+                localExistingDocs.filter(d => d.tipe_dokumen === field && !removedDocIds.includes(d.id)).length > 0 ||
                 files[field].length > 0 ||
                 selectedLibraryDocs[field].length > 0;
 
@@ -1472,7 +1546,7 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                                             </div>
                                             <div className="p-2.5 bg-white rounded-2xl border border-slate-200 border-dashed space-y-3">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                                    {editingActivity && editingActivity.dokumen
+                                                    {editingActivity && localExistingDocs
                                                         .filter(d => d.tipe_dokumen === field.id)
                                                         .map(d => (
                                                             <div key={d.id} className={`group relative px-2 py-1 rounded-lg text-[8px] font-black flex items-center gap-1.5 transition-all ${removedDocIds.includes(d.id) ? 'bg-rose-50 text-rose-400 opacity-50' : 'bg-slate-50 text-slate-600 border border-slate-100'}`}>
@@ -1945,6 +2019,14 @@ export const ActivityFormModal: React.FC<ActivityFormModalProps> = ({
                     </div>
                 </div>
             )}
+
+            <DuplicateFileModal
+                duplicateError={duplicateFileError}
+                replacing={replacingDuplicateFile}
+                onClose={() => setDuplicateFileError(null)}
+                onReplace={handleReplaceDuplicateFile}
+                zIndexClass="z-[20000]"
+            />
         </div>
     );
 

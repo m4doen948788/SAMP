@@ -8,6 +8,7 @@ import {
 import { api, rawApiUrl } from '@/src/services/api';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { getFileViewerUrl } from '@/src/utils/fileViewer';
+import { DuplicateFileModal, DuplicateFileInfo } from '@/src/components/modals/DuplicateFileModal';
 
 interface Visi {
     id: number;
@@ -731,14 +732,20 @@ const RpjpdInputPage = () => {
         setUploadingToLibrary(true);
         setErrorMsg('');
         
-        const formData = new FormData();
-        formData.append('file', uploadDocFile);
-        formData.append('jenis_dokumen_id', uploadDocJenisId);
-        formData.append('nama_file', uploadDocName.trim());
-        formData.append('is_private', uploadDocIsPrivate ? '1' : '0');
+        const buildLibraryFormData = (replaceDocId?: number) => {
+            const formData = new FormData();
+            formData.append('file', uploadDocFile);
+            formData.append('jenis_dokumen_id', uploadDocJenisId);
+            formData.append('nama_file', uploadDocName.trim());
+            formData.append('is_private', uploadDocIsPrivate ? '1' : '0');
+            if (replaceDocId) {
+                formData.append('replace_doc_id', String(replaceDocId));
+            }
+            return formData;
+        };
 
         try {
-            const uploadRes = await api.dokumen.upload(formData);
+            const uploadRes = await api.dokumen.upload(buildLibraryFormData());
             if (uploadRes.success && uploadRes.data) {
                 const { path: uploadedPath, nama_file: uploadedName } = uploadRes.data;
                 
@@ -750,6 +757,8 @@ const RpjpdInputPage = () => {
                 } else {
                     showError(linkRes.message || 'Gagal mengaitkan dokumen ke perencanaan');
                 }
+            } else if (uploadRes.duplicate && uploadRes.existing_file) {
+                setDuplicateError(uploadRes.existing_file);
             } else {
                 showError(uploadRes.message || 'Gagal mengunggah dokumen ke perpustakaan');
             }
@@ -757,6 +766,42 @@ const RpjpdInputPage = () => {
             showError(err.message || 'Terjadi kesalahan sistem saat unggah');
         } finally {
             setUploadingToLibrary(false);
+        }
+    };
+
+    const [duplicateError, setDuplicateError] = useState<DuplicateFileInfo | null>(null);
+    const [replacingDuplicate, setReplacingDuplicate] = useState(false);
+
+    const handleReplaceDuplicate = async () => {
+        if (!duplicateError || !selectedVisiIdForUpload || !uploadDocFile || !uploadDocJenisId || !uploadDocName.trim()) return;
+        setReplacingDuplicate(true);
+        try {
+            const formData = new FormData();
+            formData.append('file', uploadDocFile);
+            formData.append('jenis_dokumen_id', uploadDocJenisId);
+            formData.append('nama_file', uploadDocName.trim());
+            formData.append('is_private', uploadDocIsPrivate ? '1' : '0');
+            formData.append('replace_doc_id', String(duplicateError.id));
+
+            const uploadRes = await api.dokumen.upload(formData);
+            if (uploadRes.success && uploadRes.data) {
+                const { path: uploadedPath, nama_file: uploadedName } = uploadRes.data;
+                const linkRes = await api.rpjpd.linkPerdaFile(selectedVisiIdForUpload, uploadedPath, uploadedName);
+                setDuplicateError(null);
+                if (linkRes.success) {
+                    showSuccess('File lama digantikan & Dokumen Perda berhasil dikaitkan!');
+                    setIsLibraryUploadModalOpen(false);
+                    loadAllData();
+                } else {
+                    showError(linkRes.message || 'File diganti, namun gagal mengaitkan dokumen ke perencanaan');
+                }
+            } else {
+                showError(uploadRes.message || 'Gagal mengganti file lama');
+            }
+        } catch (err: any) {
+            showError(err?.message || 'Terjadi kesalahan saat mengganti file');
+        } finally {
+            setReplacingDuplicate(false);
         }
     };
 
@@ -2670,6 +2715,12 @@ const RpjpdInputPage = () => {
                 </div>
             )}
 
+            <DuplicateFileModal
+                duplicateError={duplicateError}
+                replacing={replacingDuplicate}
+                onClose={() => setDuplicateError(null)}
+                onReplace={handleReplaceDuplicate}
+            />
         </div>
     );
 };

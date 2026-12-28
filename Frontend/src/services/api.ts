@@ -456,6 +456,15 @@ export const api = {
     getAll: () => request('/dokumen'),
     getTrash: (search?: string) => request(`/dokumen/trash${search ? `?search=${encodeURIComponent(search)}` : ''}`),
     upload: (formData: FormData) => request('/dokumen/upload', 'POST', formData),
+    checkDuplicate: (file: File, namaFile?: string, preferredDocIds?: number[]) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (namaFile) fd.append('nama_file', namaFile);
+      if (preferredDocIds && preferredDocIds.length > 0) {
+        fd.append('preferred_doc_ids', preferredDocIds.join(','));
+      }
+      return request('/dokumen/check-duplicate', 'POST', fd);
+    },
     uploadWithProgress: (formData: FormData, onProgress: (percent: number) => void) => 
       requestWithProgress('/dokumen/upload', 'POST', formData, onProgress),
     update: (id: number, data: any) => request(`/dokumen/${id}`, 'PUT', data),

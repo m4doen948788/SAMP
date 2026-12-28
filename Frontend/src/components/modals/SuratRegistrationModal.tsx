@@ -6,6 +6,7 @@ import {
 import { api } from '@/src/services/api';
 import { SearchableSelect } from '@/src/features/common/components/SearchableSelect';
 import { openFileInNewTab } from '@/src/utils/fileViewer';
+import { DuplicateFileModal, DuplicateFileInfo } from '@/src/components/modals/DuplicateFileModal';
 
 interface SuratRegistrationModalProps {
     isOpen: boolean;
@@ -542,6 +543,73 @@ export const SuratRegistrationModal: React.FC<SuratRegistrationModalProps> = ({
     };
 
     // --- Handlers ---
+    const [duplicateError, setDuplicateError] = useState<DuplicateFileInfo | null>(null);
+    const [replacingDuplicate, setReplacingDuplicate] = useState(false);
+
+    const buildSuratFileFormData = (replaceDocId?: number) => {
+        const fileForm = new FormData();
+        if (selectedFile) {
+            fileForm.append('file', selectedFile);
+            const extension = selectedFile.name.split('.').pop();
+            const finalFileName = `${customFileName}.${extension}`;
+            fileForm.append('nama_file', finalFileName);
+        }
+        fileForm.append('jenis_dokumen_id', String(formData.jenis_surat_id));
+        if (replaceDocId) {
+            fileForm.append('replace_doc_id', String(replaceDocId));
+        }
+        return fileForm;
+    };
+
+    const saveSuratWithDoc = async (finalDocId: any, uploadResData: any) => {
+        const payload = { ...formData, dokumen_id: finalDocId, tipe_surat: modalType };
+        const saveRes = editId ? await api.surat.update(editId, payload) : await api.surat.saveMasuk(payload);
+
+        if (saveRes.success) {
+            clearDraft(modalType);
+            const enrichedRes = {
+                ...saveRes,
+                data: {
+                    ...(saveRes.data || {
+                        id: finalDocId,
+                        dokumen_id: finalDocId,
+                        nama_file: uploadResData ? uploadResData.nama_file : (selectedFile ? selectedFile.name : (formData.nomor_surat || formData.perihal)),
+                        file_path: uploadResData ? uploadResData.path : '',
+                        tipe_surat: modalType,
+                        nomor_surat: formData.nomor_surat,
+                        asal_surat: formData.asal_surat,
+                        tujuan_surat: formData.tujuan_surat,
+                        jenis_surat_nama: jenisSuratList.find(js => js.id === formData.jenis_surat_id)?.jenis_surat || ''
+                    }),
+                    nama_kegiatan: formData.kegiatan_nama,
+                    asal_surat: formData.asal_surat,
+                    tujuan_surat: formData.tujuan_surat
+                }
+            };
+            onSuccess(enrichedRes);
+        } else {
+            throw new Error(saveRes.message || 'Gagal menyimpan surat.');
+        }
+    };
+
+    const handleReplaceDuplicate = async () => {
+        if (!duplicateError || !selectedFile) return;
+        setReplacingDuplicate(true);
+        try {
+            const uploadRes = await api.dokumen.upload(buildSuratFileFormData(duplicateError.id));
+            if (uploadRes.success && uploadRes.data) {
+                setDuplicateError(null);
+                await saveSuratWithDoc(uploadRes.data.id, uploadRes.data);
+            } else {
+                alert(uploadRes.message || 'Gagal mengganti file lama');
+            }
+        } catch (err: any) {
+            alert(err?.message || 'Terjadi kesalahan saat mengganti file');
+        } finally {
+            setReplacingDuplicate(false);
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
@@ -564,50 +632,19 @@ export const SuratRegistrationModal: React.FC<SuratRegistrationModalProps> = ({
                 let uploadResData: any = null;
 
                 if (!finalDocId && selectedFile) {
-                    const fileForm = new FormData();
-                    fileForm.append('file', selectedFile);
-                    const extension = selectedFile.name.split('.').pop();
-                    const finalFileName = `${customFileName}.${extension}`;
-                    fileForm.append('nama_file', finalFileName);
-                    fileForm.append('jenis_dokumen_id', String(formData.jenis_surat_id)); 
-                    
-                    const uploadRes = await api.dokumen.upload(fileForm);
+                    const uploadRes = await api.dokumen.upload(buildSuratFileFormData());
                     if (uploadRes.success) {
                         finalDocId = uploadRes.data.id;
                         uploadResData = uploadRes.data;
+                    } else if (uploadRes.duplicate && uploadRes.existing_file) {
+                        setDuplicateError(uploadRes.existing_file);
+                        return;
                     } else {
                         throw new Error(uploadRes.message || 'Gagal mengunggah file.');
                     }
                 }
 
-                const payload = { ...formData, dokumen_id: finalDocId, tipe_surat: modalType };
-                const saveRes = editId ? await api.surat.update(editId, payload) : await api.surat.saveMasuk(payload);
-
-                if (saveRes.success) {
-                    clearDraft(modalType);
-                    const enrichedRes = {
-                        ...saveRes,
-                        data: {
-                            ...(saveRes.data || {
-                                id: finalDocId,
-                                dokumen_id: finalDocId,
-                                nama_file: uploadResData ? uploadResData.nama_file : (selectedFile ? selectedFile.name : (formData.nomor_surat || formData.perihal)),
-                                file_path: uploadResData ? uploadResData.path : '',
-                                tipe_surat: modalType,
-                                nomor_surat: formData.nomor_surat,
-                                asal_surat: formData.asal_surat,
-                                tujuan_surat: formData.tujuan_surat,
-                                jenis_surat_nama: jenisSuratList.find(js => js.id === formData.jenis_surat_id)?.jenis_surat || ''
-                            }),
-                            nama_kegiatan: formData.kegiatan_nama,
-                            asal_surat: formData.asal_surat,
-                            tujuan_surat: formData.tujuan_surat
-                        }
-                    };
-                    onSuccess(enrichedRes);
-                } else {
-                    throw new Error(saveRes.message || 'Gagal menyimpan surat.');
-                }
+                await saveSuratWithDoc(finalDocId, uploadResData);
             } else {
                 // Automated Surat Keluar (only if no file is uploaded and it's 'keluar')
                 if (editId) {
@@ -1025,6 +1062,13 @@ export const SuratRegistrationModal: React.FC<SuratRegistrationModalProps> = ({
                     });
                     setIsKegiatanPickerOpen(false);
                 }}
+            />
+            <DuplicateFileModal
+                duplicateError={duplicateError}
+                replacing={replacingDuplicate}
+                onClose={() => setDuplicateError(null)}
+                onReplace={handleReplaceDuplicate}
+                zIndexClass="z-[30000]"
             />
         </div>
     );
