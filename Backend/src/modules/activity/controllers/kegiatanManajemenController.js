@@ -691,8 +691,8 @@ const getAll = async (req, res) => {
         }
 
         if (bidang) {
-            whereConditions.push("FIND_IN_SET(?, k.bidang_ids)");
-            params.push(bidang);
+            whereConditions.push("(pp_c.bidang_id = ? OR (pp_c.bidang_id IS NULL AND FIND_IN_SET(?, k.bidang_ids)))");
+            params.push(bidang, bidang);
         }
 
         if (tematik) {

@@ -147,6 +147,19 @@ interface DaftarKegiatanProps {
 
 export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId }: DaftarKegiatanProps = {}) {
     const { user } = useAuth();
+    const canViewAllBidangKegiatan = useMemo(() => {
+        if (!user) return false;
+        const roleId = Number(user.tipe_user_id || 0);
+        if ([1, 2, 4, 5, 6, 7, 8, 9, 10].includes(roleId)) return true;
+        const jab = String((user as any).jabatan_nama || '').toLowerCase();
+        const roleName = String(user.tipe_user_nama || (user as any).role_name || '').toLowerCase();
+        const leaderKeywords = [
+            'katim', 'ketua tim', 'kasubag', 'kepala sub',
+            'kabid', 'kepala bidang', 'sekretaris', 'sekban', 'sekdin',
+            'kepala badan', 'kaban', 'kadin', 'admin'
+        ];
+        return leaderKeywords.some(kw => jab.includes(kw) || roleName.includes(kw));
+    }, [user]);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
     useEffect(() => {
@@ -407,10 +420,10 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
     const [filterTematik, setFilterTematik] = useState('');
 
     useEffect(() => {
-        if (user?.bidang_id) {
+        if (user?.bidang_id && (!canViewAllBidangKegiatan || !filterBidang)) {
             setFilterBidang(String(user.bidang_id));
         }
-    }, [user?.bidang_id]);
+    }, [user?.bidang_id, canViewAllBidangKegiatan]);
     const [filterDateStart, setFilterDateStart] = useState('');
     const [filterDateEnd, setFilterDateEnd] = useState('');
 
@@ -429,12 +442,15 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
         setLoading(true);
         setActivities([]); // Clear current list to prevent "flicker" of old data
         try {
+            const effectiveBidang = !canViewAllBidangKegiatan && user?.bidang_id
+                ? String(user.bidang_id)
+                : filterBidang;
             const res = viewMode === 'active' 
                 ? await api.kegiatanManajemen.getAll({
                     search: debouncedSearch,
                     startDate: filterDateStart,
                     endDate: filterDateEnd,
-                    bidang: filterBidang,
+                    bidang: effectiveBidang,
                     tematik: filterTematik
                 })
                 : await api.kegiatanManajemen.getTrash();
@@ -444,7 +460,7 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
         } finally {
             setLoading(false);
         }
-    }, [viewMode, debouncedSearch, filterDateStart, filterDateEnd, filterBidang, filterTematik]);
+    }, [viewMode, debouncedSearch, filterDateStart, filterDateEnd, filterBidang, filterTematik, canViewAllBidangKegiatan, user?.bidang_id]);
 
     useEffect(() => {
         fetchData();
@@ -455,7 +471,7 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
         if (viewMode === 'active') {
             fetchData();
         }
-    }, [debouncedSearch, filterDateStart, filterDateEnd, filterBidang, filterTematik]);
+    }, [debouncedSearch, filterDateStart, filterDateEnd, filterBidang, filterTematik, canViewAllBidangKegiatan, user?.bidang_id]);
 
     useEffect(() => {
         setCurrentPage(1);
@@ -913,7 +929,24 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
         }
     };
 
-    const filteredActivities = activities; // Filtering is now handled by server
+    const filteredActivities = useMemo(() => {
+        if (canViewAllBidangKegiatan) return activities;
+        if (!user?.bidang_id) {
+            return activities.filter((a: any) => Number(a.created_by) === Number(user?.id));
+        }
+        const myBidangId = Number(user.bidang_id);
+        return activities.filter((a: any) => {
+            const creatorBid = Number(a.creator_bidang_id || a.bidang_id || 0);
+            if (creatorBid > 0) {
+                return creatorBid === myBidangId;
+            }
+            const bidIds = String(a.bidang_ids || '')
+                .split(',')
+                .map((s: string) => Number(s.trim()))
+                .filter(Boolean);
+            return bidIds.includes(myBidangId) || Number(a.created_by) === Number(user?.id);
+        });
+    }, [activities, canViewAllBidangKegiatan, user?.bidang_id, user?.id]);
 
     const paginatedActivities = filteredActivities.slice(
         (currentPage - 1) * itemsPerPage,
@@ -1098,12 +1131,18 @@ export default function DaftarKegiatan({ initialSearchTerm, highlightKegiatanId 
                         {tematikList.map(t => <option key={t.id} value={String(t.id)}>{t.nama}</option>)}
                     </select>
                     <select 
-                        className="input-modern w-full"
-                        value={filterBidang}
-                        onChange={(e) => setFilterBidang(e.target.value)}
+                        className={`input-modern w-full ${!canViewAllBidangKegiatan ? 'bg-slate-100 text-slate-500 cursor-not-allowed opacity-85' : ''}`}
+                        value={!canViewAllBidangKegiatan && user?.bidang_id ? String(user.bidang_id) : filterBidang}
+                        onChange={(e) => {
+                            if (canViewAllBidangKegiatan) setFilterBidang(e.target.value);
+                        }}
+                        disabled={!canViewAllBidangKegiatan}
+                        title={!canViewAllBidangKegiatan ? 'Akses dibatasi khusus kegiatan bidang Anda' : 'Filter Bidang'}
                     >
-                        <option value="">Semua Bidang</option>
-                        {bidangList.map(b => <option key={b.id} value={b.id}>{b.singkatan || b.nama_bidang}</option>)}
+                        {canViewAllBidangKegiatan && <option value="">Semua Bidang</option>}
+                        {bidangList
+                            .filter(b => canViewAllBidangKegiatan || !user?.bidang_id || Number(b.id) === Number(user.bidang_id))
+                            .map(b => <option key={b.id} value={b.id}>{b.singkatan || b.nama_bidang}</option>)}
                     </select>
                     <div className="flex gap-2 lg:col-span-2">
                         <input 

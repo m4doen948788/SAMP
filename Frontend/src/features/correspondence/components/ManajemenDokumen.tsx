@@ -203,12 +203,26 @@ export default function ManajemenDokumen() {
     const isAdminInstansi = user?.tipe_user_id === 2 || (user?.tipe_user_nama || '').toLowerCase().includes('admin instansi');
     const isAdminBapperida = user?.tipe_user_id === 8 || (user?.tipe_user_nama || '').toLowerCase().includes('admin bapperida') || (user?.instansi_id === 2 && user?.tipe_user_id === 2);
     const canDeletePermanently = isSuperAdmin || isAdminInstansi || isAdminBapperida;
+    const canViewAllBidangDocs = React.useMemo(() => {
+        if (!user) return false;
+        const roleId = Number(user.tipe_user_id || 0);
+        if ([1, 2, 4, 5, 6, 7, 8, 9, 10].includes(roleId)) return true;
+        const jab = String((user as any).jabatan_nama || '').toLowerCase();
+        const roleName = String(user.tipe_user_nama || (user as any).role_name || '').toLowerCase();
+        const leaderKeywords = [
+            'katim', 'ketua tim', 'kasubag', 'kepala sub',
+            'kabid', 'kepala bidang', 'sekretaris', 'sekban', 'sekdin',
+            'kepala badan', 'kaban', 'kadin', 'admin'
+        ];
+        return leaderKeywords.some(kw => jab.includes(kw) || roleName.includes(kw));
+    }, [user]);
 
     const [dokumenList, setDokumenList] = useState<DokumenItem[]>([]);
     const [jenisList, setJenisList] = useState<JenisDokumen[]>([]);
     const [tematikList, setTematikList] = useState<Tematik[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
+    const [selectedBidangFilter, setSelectedBidangFilter] = useState<string>('');
     const [selectedJenis, setSelectedJenis] = useState<string>('');
     const [selectedTematikFilter, setSelectedTematikFilter] = useState<string>('');
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -1006,13 +1020,23 @@ export default function ManajemenDokumen() {
             matchesTab = !isSurat;
         }
 
-        return matchesSearch && matchesJenis && matchesTematik && matchesTab;
+        // Pembatasan akses per bidang: staf biasa hanya melihat berkas bidangnya (kecuali Katim/Kasubag ke atas)
+        let matchesBidang = true;
+        if (!canViewAllBidangDocs) {
+            const myBidangId = user?.bidang_id ? Number(user.bidang_id) : null;
+            const docBidangId = doc.uploader_bidang_id ? Number(doc.uploader_bidang_id) : null;
+            matchesBidang = (myBidangId !== null && docBidangId === myBidangId) || doc.uploaded_by === user?.id;
+        } else if (selectedBidangFilter !== '') {
+            matchesBidang = String(doc.uploader_bidang_id || '') === selectedBidangFilter;
+        }
+
+        return matchesSearch && matchesJenis && matchesTematik && matchesTab && matchesBidang;
     });
 
     // Reset pagination when filter changes
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchTerm, selectedJenis, selectedTematikFilter, itemsPerPage, activeLibTab]);
+    }, [searchTerm, selectedBidangFilter, selectedJenis, selectedTematikFilter, itemsPerPage, activeLibTab]);
 
     const totalPages = itemsPerPage === 0 ? 1 : Math.ceil(filteredList.length / itemsPerPage);
     const paginatedList = itemsPerPage === 0 ? filteredList : filteredList.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
@@ -1227,6 +1251,31 @@ export default function ManajemenDokumen() {
                                 </div>
 
                                 <div className="grid grid-cols-2 md:flex md:flex-row gap-2 sm:gap-3 w-full xl:w-auto">
+                                    {canViewAllBidangDocs ? (
+                                        <div className="col-span-2 min-w-0 md:w-44">
+                                            <SearchableSelect 
+                                                options={dbBidangList.map(b => ({
+                                                    id: String(b.id),
+                                                    label: b.singkatan ? `${b.singkatan.toUpperCase()} - ${b.nama_bidang}` : b.nama_bidang
+                                                }))}
+                                                displayField="label"
+                                                keyField="id"
+                                                value={selectedBidangFilter}
+                                                onChange={setSelectedBidangFilter}
+                                                placeholder="Semua Bidang"
+                                                label="Bidang Filter"
+                                                showReset={true}
+                                            />
+                                        </div>
+                                    ) : (
+                                        <div
+                                            className="col-span-2 md:w-auto flex items-center justify-center md:justify-start gap-1.5 px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-xl text-[11px] font-bold shrink-0"
+                                            title="Akses dokumen dibatasi khusus bidang Anda"
+                                        >
+                                            <Lock size={12} className="shrink-0" />
+                                            <span className="truncate">Bidang {getBidangSingkatan(user?.bidang_id || null)}</span>
+                                        </div>
+                                    )}
                                     <div className="min-w-0 md:w-44">
                                         <SearchableSelect 
                                             options={jenisList
