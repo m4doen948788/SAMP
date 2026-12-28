@@ -150,17 +150,32 @@ async function ensureKksTables() {
       console.log('✅ [KKS Auto-Migration] Seluruh tabel KKS berhasil dibuat.');
     }
 
-    // Pastikan kolom skor_provinsi, skor_nasional, dan catatan ada di tabel kks_penilaian_mandiri
-    try {
-      await pool.query(`
-        ALTER TABLE kks_penilaian_mandiri 
-          ADD COLUMN IF NOT EXISTS skor_provinsi INT NULL AFTER skor_mandiri,
-          ADD COLUMN IF NOT EXISTS skor_nasional INT NULL AFTER skor_provinsi,
-          ADD COLUMN IF NOT EXISTS catatan TEXT NULL AFTER catatan_opd
-      `);
-    } catch (colErr) {
-      console.warn('⚠️ [KKS Auto-Migration] Info kolom penilaian mandiri:', colErr.message);
-    }
+    // Pastikan kolom-kolom tambahan ada di kks_penilaian_mandiri & kks_bukti_dukung (kompatibel MySQL 5.7/8.0 & MariaDB)
+    const ensureTableColumns = async (tableName, columns) => {
+      try {
+        const [existingCols] = await pool.query(`SHOW COLUMNS FROM ${tableName}`);
+        const existingSet = new Set(existingCols.map(c => c.Field));
+        for (const col of columns) {
+          if (!existingSet.has(col.name)) {
+            await pool.query(`ALTER TABLE ${tableName} ADD COLUMN ${col.def}`);
+          }
+        }
+      } catch (colErr) {
+        console.warn(`⚠️ [KKS Auto-Migration] Info kolom ${tableName}:`, colErr.message);
+      }
+    };
+
+    await ensureTableColumns('kks_penilaian_mandiri', [
+      { name: 'skor_provinsi', def: 'skor_provinsi INT NULL AFTER skor_mandiri' },
+      { name: 'skor_nasional', def: 'skor_nasional INT NULL AFTER skor_provinsi' },
+      { name: 'catatan', def: 'catatan TEXT NULL AFTER catatan_opd' }
+    ]);
+
+    await ensureTableColumns('kks_bukti_dukung', [
+      { name: 'tahun_dokumen', def: 'tahun_dokumen INT NULL DEFAULT 2025 AFTER tipe_sumber' },
+      { name: 'hash', def: 'hash VARCHAR(64) NULL AFTER ekstensi' },
+      { name: 'dokumen_id', def: 'dokumen_id INT NULL AFTER hash' }
+    ]);
 
     // 2. Cek apakah ada data kks_periode 2026
     const [periodes] = await pool.query('SELECT id FROM kks_periode WHERE tahun = 2026');

@@ -174,19 +174,13 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
             return;
           }
 
-          let targetId = activeTatananId || res.data[0].id;
+          let targetId: number | null = activeTatananId;
           if (initialTatananId !== undefined && initialTatananId !== null) {
             const match = res.data.find((t: KksTatanan) => t.id === initialTatananId || t.nomor_tatanan === initialTatananId);
-            if (match) {
-              targetId = match.id;
-            } else {
-              targetId = initialTatananId;
-            }
+            targetId = match ? match.id : null;
           } else if (activeTatananId !== null) {
             const match = res.data.find((t: KksTatanan) => t.id === activeTatananId || t.nomor_tatanan === activeTatananId);
-            if (match) {
-              targetId = match.id;
-            }
+            targetId = match ? match.id : null;
           }
           setActiveTatananId(targetId);
         }
@@ -234,6 +228,9 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       });
       if (res.success && res.data) {
         setIndicators(res.data);
+      } else {
+        setIndicators([]);
+        showToast('error', (res as any).message || 'Gagal memuat indikator penilaian');
       }
     } catch (err) {
       console.error('Error load indicators:', err);
