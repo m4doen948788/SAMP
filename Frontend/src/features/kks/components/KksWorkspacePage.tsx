@@ -85,6 +85,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadLinkUrl, setUploadLinkUrl] = useState('');
   const [uploadNamaBerkas, setUploadNamaBerkas] = useState('');
+  const [uploadFileExt, setUploadFileExt] = useState('');
   const [uploadKeterangan, setUploadKeterangan] = useState('');
   const [isUploading, setIsUploading] = useState(false);
 
@@ -493,7 +494,12 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       formData.append('tipe_sumber', uploadTipe === 'file' ? 'file_upload' : 'link_url');
       formData.append('tahun_dokumen', String(targetYears[0]));
       formData.append('tahun_dokumen_list', JSON.stringify(targetYears));
-      formData.append('nama_berkas', uploadNamaBerkas);
+      const cleanBaseName = uploadNamaBerkas.trim();
+      const finalNamaBerkas =
+        uploadTipe === 'file' && uploadFileExt && !cleanBaseName.toLowerCase().endsWith(uploadFileExt.toLowerCase())
+          ? `${cleanBaseName}${uploadFileExt}`
+          : cleanBaseName;
+      formData.append('nama_berkas', finalNamaBerkas);
       formData.append('keterangan', uploadKeterangan);
 
       if (uploadTipe === 'file' && uploadFile) {
@@ -507,6 +513,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         showToast('success', `Bukti dukung tahun ${targetYears.join(' & ')} berhasil diunggah!`);
         setActiveIndForUpload(null);
         setUploadFile(null);
+        setUploadFileExt('');
         setUploadLinkUrl('');
         setUploadNamaBerkas('');
         setUploadKeterangan('');
@@ -936,7 +943,9 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                               onClick={() => {
                                 setActiveIndForUpload(ind);
                                 setUploadTahunList([docYears[0]]);
-                                setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[0]})`);
+                                setUploadFile(null);
+                                setUploadFileExt('');
+                                setUploadNamaBerkas('');
                               }}
                               title={`Unggah Dokumen / Tautan Baru (${docYears[0]})`}
                               aria-label={`Unggah Dokumen Baru (${docYears[0]})`}
@@ -1032,7 +1041,9 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                               onClick={() => {
                                 setActiveIndForUpload(ind);
                                 setUploadTahunList([docYears[1]]);
-                                setUploadNamaBerkas(`Bukti ${ind.nomor_indikator} (${docYears[1]})`);
+                                setUploadFile(null);
+                                setUploadFileExt('');
+                                setUploadNamaBerkas('');
                               }}
                               title={`Unggah Dokumen / Tautan Baru (${docYears[1]})`}
                               aria-label={`Unggah Dokumen Baru (${docYears[1]})`}
@@ -1522,119 +1533,147 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-4 shrink-0 bg-white">
-              <div className="space-y-1">
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-3 shrink-0 bg-white">
+              <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white font-black text-xs">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-black text-[11px]">
                     Indikator {activeIndForUpload.nomor_indikator}
                   </span>
-                  <h3 className="font-black text-slate-900 text-xl">Unggah Bukti Dukung KKS</h3>
+                  <h3 className="font-black text-slate-900 text-base sm:text-lg">Unggah Bukti Dukung KKS</h3>
                 </div>
-                <p className="text-[15px] text-slate-600 font-medium leading-snug line-clamp-2">
+                <p className="text-[13px] text-slate-500 font-medium leading-snug line-clamp-2">
                   {activeIndForUpload.nama_indikator}
                 </p>
               </div>
               <button 
                 type="button"
                 onClick={() => setActiveIndForUpload(null)}
-                className="w-9 h-9 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleUploadBukti} className="flex flex-col flex-1 min-h-0">
-              <div className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-5 text-[15px]">
-                {/* Pilihan Tahun Dokumen (2025, 2026, atau keduanya) */}
+              <div className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-4 text-sm">
+                {/* Pilihan Tahun Dokumen (Ceklis 2025, 2026, atau keduanya) */}
                 <div>
                   <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
-                    <label className="block text-[15px] font-bold text-slate-800">
+                    <label className="block text-sm font-bold text-slate-700">
                       Tahun Dokumen Evaluasi
                     </label>
-                    <span className="text-[13px] text-slate-400 font-medium">
-                      Bisa pilih satu atau kedua tahun
+                    <span className="text-xs text-slate-400 font-medium">
+                      Centang satu atau kedua tahun
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     {docYears.map((yr) => {
                       const isSelected = uploadTahunList.includes(yr);
                       return (
-                        <button
+                        <label
                           key={yr}
-                          type="button"
-                          onClick={() => {
-                            setUploadTahunList((prev) => {
-                              if (prev.includes(yr)) {
-                                return prev.length > 1 ? prev.filter((y) => y !== yr) : prev;
-                              }
-                              return [...prev, yr].sort((a, b) => a - b);
-                            });
-                          }}
-                          className={`py-3 px-4 rounded-2xl border text-[15px] font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                          className={`py-2.5 px-3.5 rounded-xl border text-sm font-bold transition-all flex items-center gap-2.5 cursor-pointer select-none ${
                             isSelected
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              ? 'bg-emerald-50/90 text-emerald-800 border-emerald-400'
                               : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
-                          <CheckCircle2 className={`w-4 h-4 ${isSelected ? 'text-white' : 'text-slate-300'}`} />
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {
+                              setUploadTahunList((prev) => {
+                                if (prev.includes(yr)) {
+                                  return prev.length > 1 ? prev.filter((y) => y !== yr) : prev;
+                                }
+                                return [...prev, yr].sort((a, b) => a - b);
+                              });
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500/30 cursor-pointer accent-emerald-600 shrink-0"
+                          />
                           <span>Dokumen Tahun {yr}</span>
-                        </button>
+                        </label>
                       );
                     })}
                   </div>
                 </div>
 
                 {/* Tipe Sumber Switcher (PDF vs Link URL) */}
-                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-2xl text-[15px] font-bold">
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-sm font-bold">
                   <button
                     type="button"
                     onClick={() => setUploadTipe('file')}
-                    className={`py-2.5 rounded-xl transition-all cursor-pointer ${uploadTipe === 'file' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}
+                    className={`py-2 rounded-lg transition-all cursor-pointer ${uploadTipe === 'file' ? 'bg-white text-emerald-800 shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
                   >
                     File Berkas PDF
                   </button>
                   <button
                     type="button"
                     onClick={() => setUploadTipe('link')}
-                    className={`py-2.5 rounded-xl transition-all cursor-pointer ${uploadTipe === 'link' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:text-slate-800'}`}
+                    className={`py-2 rounded-lg transition-all cursor-pointer ${uploadTipe === 'link' ? 'bg-white text-emerald-800 shadow-2xs' : 'text-slate-600 hover:text-slate-800'}`}
                   >
                     Tautan Link / Aplikasi
                   </button>
                 </div>
 
                 <div>
-                  <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Nama / Keterangan Berkas</label>
-                  <input
-                    type="text"
-                    required
-                    value={uploadNamaBerkas}
-                    onChange={(e) => setUploadNamaBerkas(e.target.value)}
-                    placeholder="Contoh: SK Tim Pembina 2025.pdf / Laporan Monev Dinkes"
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium text-slate-800 focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
-                  />
+                  <label className="block text-sm font-bold text-slate-700 mb-1.5">Nama / Keterangan Berkas</label>
+                  <div className="flex items-stretch rounded-xl bg-slate-50 border border-slate-200 focus-within:bg-white focus-within:border-emerald-500 transition-colors overflow-hidden">
+                    <input
+                      type="text"
+                      required
+                      value={uploadNamaBerkas}
+                      onChange={(e) => setUploadNamaBerkas(e.target.value)}
+                      placeholder="Otomatis mengikuti nama file yang diunggah (bisa diedit)"
+                      className="flex-1 min-w-0 px-4 py-2.5 bg-transparent text-sm font-medium text-slate-800 focus:outline-none"
+                    />
+                    {uploadTipe === 'file' && uploadFileExt && (
+                      <span
+                        className="px-3.5 flex items-center bg-slate-200/80 text-slate-600 text-sm font-mono font-bold border-l border-slate-200 select-none shrink-0"
+                        title="Ekstensi file tidak dapat diubah"
+                      >
+                        {uploadFileExt}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {uploadTipe === 'file' ? (
                   <div>
-                    <label className="block text-[15px] font-bold text-slate-800 mb-1.5">
+                    <label className="block text-sm font-bold text-slate-700 mb-1.5">
                       Pilih File PDF Dokumen (<span className="text-emerald-700 font-black">Khusus .PDF</span>)
                     </label>
                     <input
                       type="file"
                       required
                       accept=".pdf,application/pdf"
-                      onChange={(e) => setUploadFile(e.target.files ? e.target.files[0] : null)}
-                      className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300 hover:border-emerald-400 text-[15px] font-medium text-slate-700 cursor-pointer file:mr-4 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-emerald-100 file:text-emerald-800 hover:file:bg-emerald-200 transition-colors"
+                      onChange={(e) => {
+                        const file = e.target.files ? e.target.files[0] : null;
+                        setUploadFile(file);
+                        if (file) {
+                          const dotIdx = file.name.lastIndexOf('.');
+                          if (dotIdx > 0) {
+                            setUploadNamaBerkas(file.name.slice(0, dotIdx));
+                            setUploadFileExt(file.name.slice(dotIdx).toLowerCase());
+                          } else {
+                            setUploadNamaBerkas(file.name);
+                            setUploadFileExt('.pdf');
+                          }
+                        } else {
+                          setUploadFileExt('');
+                        }
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 hover:border-emerald-400 text-sm font-medium text-slate-700 cursor-pointer file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-100 file:text-emerald-800 hover:file:bg-emerald-200 transition-colors"
                     />
                     
                     {/* Anti-Duplikasi Hash Notice */}
-                    <div className="mt-3 p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-sm text-blue-900 flex items-start gap-2.5">
-                      <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                    <div className="mt-3 p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 flex items-start gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                       <div>
-                        <span className="font-bold">Proteksi Hash Anti-Duplikasi SAMP</span>
-                        <p className="text-[13px] text-blue-700 mt-0.5 leading-relaxed">
+                        <span className="font-bold text-xs">Proteksi Hash Anti-Duplikasi SAMP</span>
+                        <p className="text-xs text-blue-700 mt-0.5 leading-snug">
                           Sistem secara otomatis menghitung hash file untuk mencegah pengunggahan dokumen yang sama. File identik akan ditolak sistem.
                         </p>
                       </div>
@@ -1642,14 +1681,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[15px] font-bold text-slate-800 mb-1.5">Alamat Tautan URL (Google Drive / Web Dinas)</label>
+                    <label className="block text-sm font-bold text-slate-700 mb-1.5">Alamat Tautan URL (Google Drive / Web Dinas)</label>
                     <input
                       type="url"
                       required
                       value={uploadLinkUrl}
                       onChange={(e) => setUploadLinkUrl(e.target.value)}
                       placeholder="https://drive.google.com/... atau https://dinkes.magelangkota.go.id"
-                      className="w-full px-4 py-3 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium text-slate-800 focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:border-emerald-500 transition-colors"
                     />
                   </div>
                 )}
@@ -1659,14 +1698,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                 <button
                   type="button"
                   onClick={() => setActiveIndForUpload(null)}
-                  className="px-5 py-2.5 rounded-xl text-[15px] font-bold text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-200/70 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isUploading}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-[15px] font-black shadow-md shadow-emerald-600/20 disabled:opacity-50 transition-all cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-black shadow-md shadow-emerald-600/20 disabled:opacity-50 transition-all cursor-pointer"
                 >
                   {isUploading ? 'Memeriksa & Mengunggah...' : 'Simpan Bukti'}
                 </button>

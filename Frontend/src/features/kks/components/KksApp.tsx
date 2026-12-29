@@ -19,18 +19,21 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
 
   // Helper untuk membaca parameter URL atau localStorage agar saat refresh halaman tidak berpindah
   const getInitialTab = (): 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login' => {
+    if (!isAuthenticated) {
+      return 'dashboard';
+    }
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search);
       const urlTab = p.get('tab');
-      if (urlTab === 'dashboard' || urlTab === 'workspace' || urlTab === 'leaderboard' || urlTab === 'admin' || urlTab === 'login') {
+      if (urlTab === 'dashboard' || urlTab === 'workspace' || urlTab === 'leaderboard' || urlTab === 'admin') {
         return urlTab;
       }
       const savedTab = localStorage.getItem('kks_active_tab');
-      if (savedTab === 'dashboard' || savedTab === 'workspace' || savedTab === 'leaderboard' || savedTab === 'admin' || savedTab === 'login') {
+      if (savedTab === 'dashboard' || savedTab === 'workspace' || savedTab === 'leaderboard' || savedTab === 'admin') {
         return savedTab;
       }
     }
-    return initialTab || 'dashboard';
+    return initialTab === 'login' ? 'dashboard' : (initialTab || 'dashboard');
   };
 
   const getInitialTahun = (): number => {
@@ -66,6 +69,8 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
   };
 
   const [activeTab, setActiveTabState] = useState<'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login'>(getInitialTab);
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const pendingPostLoginRef = useRef<(() => void) | null>(null);
   const [selectedTahun, setSelectedTahunState] = useState<number>(getInitialTahun);
   const [availableYears, setAvailableYears] = useState<number[]>([2026]);
   const [selectedTatananForWorkspace, setSelectedTatananForWorkspace] = useState<number | null>(getInitialTatanan);
@@ -90,19 +95,32 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
     window.history.replaceState({}, '', url.toString());
   };
 
-  const setActiveTab = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login') => {
+  const setActiveTabDirect = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin') => {
     setActiveTabState(tab);
     localStorage.setItem('kks_active_tab', tab);
     updateKksUrl({ tab });
   };
 
+  const setActiveTab = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login') => {
+    if (!isAuthenticated && tab !== 'dashboard') {
+      pendingPostLoginRef.current = tab === 'login' ? null : () => setActiveTabDirect(tab);
+      setIsLoginModalOpen(true);
+      return;
+    }
+    if (tab === 'login') {
+      setActiveTabDirect('dashboard');
+      return;
+    }
+    setActiveTabDirect(tab);
+  };
+
   const prevAuthRef = useRef(isAuthenticated);
   useEffect(() => {
-    if (prevAuthRef.current && !isAuthenticated) {
-      setActiveTab('dashboard');
+    if (!isAuthenticated && activeTab !== 'dashboard') {
+      setActiveTabDirect('dashboard');
     }
     prevAuthRef.current = isAuthenticated;
-  }, [isAuthenticated]);
+  }, [isAuthenticated, activeTab]);
 
   const setSelectedTahun = (tahun: number) => {
     setSelectedTahunState(tahun);
@@ -213,11 +231,29 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
           setSelectedTahun={setSelectedTahun}
           availableYears={availableYears}
           onOpenTatanan={(tatananId) => {
+            if (!isAuthenticated) {
+              pendingPostLoginRef.current = () => {
+                handleSelectTatanan(tatananId);
+                setActiveTabDirect('workspace');
+              };
+              setIsLoginModalOpen(true);
+              return;
+            }
             handleSelectTatanan(tatananId);
-            setActiveTab('workspace');
+            setActiveTabDirect('workspace');
           }}
-          onGoToLeaderboard={() => setActiveTab('leaderboard')}
-          onGoToLogin={() => setActiveTab('login')}
+          onGoToLeaderboard={() => {
+            if (!isAuthenticated) {
+              pendingPostLoginRef.current = () => setActiveTabDirect('leaderboard');
+              setIsLoginModalOpen(true);
+              return;
+            }
+            setActiveTabDirect('leaderboard');
+          }}
+          onGoToLogin={() => {
+            pendingPostLoginRef.current = null;
+            setIsLoginModalOpen(true);
+          }}
         />
       )}
 
@@ -459,10 +495,20 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
         />
       )}
 
-      {activeTab === 'login' && (
+      {!isAuthenticated && isLoginModalOpen && (
         <KksLoginPage
-          onSuccess={() => setActiveTab('workspace')}
-          onCancel={() => setActiveTab('dashboard')}
+          onSuccess={() => {
+            setIsLoginModalOpen(false);
+            const nextAction = pendingPostLoginRef.current;
+            pendingPostLoginRef.current = null;
+            if (nextAction) {
+              nextAction();
+            }
+          }}
+          onCancel={() => {
+            pendingPostLoginRef.current = null;
+            setIsLoginModalOpen(false);
+          }}
         />
       )}
     </KksLayout>

@@ -9,6 +9,16 @@ const { ensureKksTables } = require('../models/kksMigration');
 // Auto-ensure KKS tables and seed data on startup
 ensureKksTables().catch(err => console.error('KKS auto-migration startup error:', err));
 
+async function getKksTematikId() {
+  try {
+    const [rows] = await pool.query(
+      "SELECT id FROM master_tematik WHERE LOWER(nama) LIKE '%kks%' OR LOWER(nama) LIKE '%kabupaten kota sehat%' ORDER BY id ASC LIMIT 1"
+    );
+    if (rows.length > 0) return rows[0].id;
+  } catch (e) { /* ignore */ }
+  return 5;
+}
+
 // Direktori upload aman (sama dengan standar SAMP)
 const uploadDir = path.join(__dirname, '../../../../uploads');
 if (!fs.existsSync(uploadDir)) {
@@ -500,25 +510,38 @@ const kksController = {
           const fileBuffer = fs.readFileSync(absolutePath);
           hashHex = crypto.createHash('md5').update(fileBuffer).digest('hex');
 
-          // Cek apakah file sudah pernah diunggah di tabel dokumen_upload (Perpustakaan SAMP)
-          const [duplicatePerpus] = await pool.query(
-            'SELECT id, nama_file, path FROM dokumen_upload WHERE hash = ? AND is_deleted = 0 LIMIT 1',
-            [hashHex]
-          );
+          const kksTematikId = await getKksTematikId();
+
+          // Cek apakah file sudah pernah diunggah di tabel dokumen_upload dalam 1 instansi yang sama
+          const userInstansiId = user.instansi_id || null;
+          let dupQuery = `
+            SELECT d.id, d.nama_file, d.path
+            FROM dokumen_upload d
+            LEFT JOIN users u ON d.uploaded_by = u.id
+            LEFT JOIN profil_pegawai pp ON u.profil_pegawai_id = pp.id
+            WHERE d.hash = ? AND d.is_deleted = 0
+          `;
+          const dupParams = [hashHex];
+          if (userInstansiId) {
+            dupQuery += ' AND pp.instansi_id = ?';
+            dupParams.push(userInstansiId);
+          } else {
+            dupQuery += ' AND d.uploaded_by = ?';
+            dupParams.push(user.id || 0);
+          }
+          dupQuery += ' LIMIT 1';
+
+          const [duplicatePerpus] = await pool.query(dupQuery, dupParams);
 
           if (duplicatePerpus.length > 0) {
-            // Berkas sudah ada di perpustakaan SAMP: hemat storage, hapus file baru yang kembar
-            docId = duplicatePerpus[0].id;
-            filePath = duplicatePerpus[0].path;
             if (fs.existsSync(absolutePath)) {
               try { fs.unlinkSync(absolutePath); } catch (e) { /* ignore */ }
             }
-
-            // Pastikan terdaftar di Ruang Tematik KKS (ID 5)
-            await pool.query(
-              'INSERT IGNORE INTO dokumen_tematik (dokumen_id, tematik_id, kegiatan_id) VALUES (?, 5, 0)',
-              [docId]
-            );
+            return res.status(409).json({
+              success: false,
+              isDuplicate: true,
+              message: `File ini sudah pernah diunggah di Perpustakaan dengan nama "${duplicatePerpus[0].nama_file}". Silakan pilih melalui tombol Perpustakaan (ikon folder).`
+            });
           } else {
             // Berkas baru: Daftarkan otomatis ke dokumen_upload (Perpustakaan SAMP)
             const [insDoc] = await pool.query(`
@@ -543,10 +566,10 @@ const kksController = {
               );
             } catch (hErr) { /* ignore */ }
 
-            // Auto-tagging ke Ruang Tematik KKS (ID 5)
+            // Auto-tagging ke Ruang Tematik KKS
             await pool.query(
-              'INSERT IGNORE INTO dokumen_tematik (dokumen_id, tematik_id, kegiatan_id) VALUES (?, 5, 0)',
-              [docId]
+              'INSERT IGNORE INTO dokumen_tematik (dokumen_id, tematik_id, kegiatan_id) VALUES (?, ?, 0)',
+              [docId, kksTematikId]
             );
           }
 
@@ -640,16 +663,18 @@ const kksController = {
       const isSuperAdmin = user.tipe_user_id === 1;
       const userInstansiId = user.instansi_id || null;
 
+      const kksTematikId = await getKksTematikId();
       let whereClauses = ['d.is_deleted = 0'];
       const params = [];
 
       if (!isSuperAdmin) {
-        whereClauses.push('pp.instansi_id = ?');
-        params.push(userInstansiId);
+        whereClauses.push('(pp.instansi_id = ? OR d.uploaded_by = ?)');
+        params.push(userInstansiId, user.id || 0);
       }
 
       if (filter === 'kks') {
-        whereClauses.push('EXISTS (SELECT 1 FROM dokumen_tematik dt_kks WHERE dt_kks.dokumen_id = d.id AND dt_kks.tematik_id = 5)');
+        whereClauses.push('EXISTS (SELECT 1 FROM dokumen_tematik dt_kks WHERE dt_kks.dokumen_id = d.id AND dt_kks.tematik_id = ?)');
+        params.push(kksTematikId);
       }
 
       if (search) {
@@ -683,7 +708,7 @@ const kksController = {
           COALESCE(pp.nama_lengkap, u.username, 'Sistem') AS uploader_nama,
           EXISTS (
             SELECT 1 FROM dokumen_tematik dt_kks 
-            WHERE dt_kks.dokumen_id = d.id AND dt_kks.tematik_id = 5
+            WHERE dt_kks.dokumen_id = d.id AND dt_kks.tematik_id = ?
           ) AS is_kks,
           (
             SELECT GROUP_CONCAT(DISTINCT mt.nama SEPARATOR ', ')
@@ -697,7 +722,7 @@ const kksController = {
         ${whereStr}
         ORDER BY d.uploaded_at DESC
         LIMIT ? OFFSET ?
-      `, [...params, limit, offset]);
+      `, [kksTematikId, ...params, limit, offset]);
 
       res.status(200).json({
         success: true,
