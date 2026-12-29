@@ -209,7 +209,17 @@ export default function ManajemenDokumen() {
     const [tematikList, setTematikList] = useState<Tematik[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
-    const [selectedBidangFilter, setSelectedBidangFilter] = useState<string>('');
+    const [selectedBidangFilter, setSelectedBidangFilter] = useState<string>(() =>
+        user?.bidang_id ? String(user.bidang_id) : ''
+    );
+    const bidangDefaultAppliedRef = useRef(Boolean(user?.bidang_id));
+
+    useEffect(() => {
+        if (!bidangDefaultAppliedRef.current && user?.bidang_id) {
+            bidangDefaultAppliedRef.current = true;
+            setSelectedBidangFilter(String(user.bidang_id));
+        }
+    }, [user?.bidang_id]);
     const [selectedJenis, setSelectedJenis] = useState<string>('');
     const [selectedTematikFilter, setSelectedTematikFilter] = useState<string>('');
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
