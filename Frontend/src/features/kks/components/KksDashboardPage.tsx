@@ -88,10 +88,10 @@ export const KksDashboardPage: React.FC<Props> = ({
     <div className="space-y-8 animate-in fade-in duration-500">
       
       {/* 1. HERO BANNER: STATUS PREDIKAT SWASTI SABA */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-white via-white to-slate-50/90 text-slate-900 p-6 sm:p-8 border border-slate-200/90 shadow-xs">
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-stretch justify-between gap-6">
+      <div className="max-w-4xl mx-auto relative overflow-hidden rounded-3xl bg-gradient-to-br from-white via-white to-slate-50/90 text-slate-900 p-6 sm:p-8 border border-slate-200/90 shadow-xs">
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6 lg:gap-10">
           {/* LEFT COLUMN */}
-          <div className="flex flex-col justify-between gap-4 max-w-2xl">
+          <div className="flex flex-col justify-center gap-4">
             <p className="text-xs uppercase font-extrabold tracking-wider text-slate-400">
               Peringkat Capaian Kabupaten Saat Ini
             </p>
@@ -167,7 +167,7 @@ export const KksDashboardPage: React.FC<Props> = ({
               <div className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Keterisian Bukti</span>
                 <span className="text-2xl font-black text-emerald-600 mt-1 block">{stats?.persentaseKeterisian || 0}%</span>
-                <span className="text-xs text-slate-500 font-medium block mt-1">{stats?.totalDiisi} / {stats?.totalIndikator} Butir</span>
+                <span className="text-xs text-slate-500 font-medium block mt-1">{stats?.totalDiisi} / {stats?.totalIndikator} Indikator</span>
               </div>
             </div>
           </div>
@@ -303,12 +303,14 @@ export const KksDashboardPage: React.FC<Props> = ({
                       {opd.total_indikator}
                     </td>
                     <td className="py-3 px-3 text-center">
-                      <div className="font-bold text-emerald-700">{opd.total_bukti}</div>
-                      <div className="flex items-center justify-center gap-1 mt-0.5 text-[10px] font-bold">
-                        <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                      <div className={`text-sm font-black tabular-nums leading-none ${opd.total_bukti > 0 ? 'text-emerald-700' : 'text-slate-300'}`}>
+                        {opd.total_bukti}
+                      </div>
+                      <div className="inline-flex items-center divide-x divide-slate-200/80 mt-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[10px] font-bold tabular-nums overflow-hidden">
+                        <span className={`px-2 py-0.5 ${(opd.total_bukti_2025 ?? 0) > 0 ? 'bg-emerald-50/90 text-emerald-700' : 'text-slate-400'}`}>
                           2025: {opd.total_bukti_2025 ?? 0}
                         </span>
-                        <span className="px-1.5 py-0.2 rounded bg-teal-50 text-teal-700 border border-teal-200/70">
+                        <span className={`px-2 py-0.5 ${(opd.total_bukti_2026 ?? 0) > 0 ? 'bg-teal-50/90 text-teal-700' : 'text-slate-400'}`}>
                           2026: {opd.total_bukti_2026 ?? 0}
                         </span>
                       </div>

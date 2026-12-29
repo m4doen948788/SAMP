@@ -52,13 +52,16 @@ const kksController = {
       );
       const periode = periodeRows[0] || { tahun, status: 'buka_pengisian', target_predikat: 'Swasti Saba Wistara' };
 
+      const docYear1 = tahun - 1;
+      const docYear2 = tahun;
+
       // Ambil tatanan
       const [tatananRows] = await pool.query(
         'SELECT * FROM kks_tatanan WHERE tahun = ? ORDER BY urutan ASC, nomor_tatanan ASC',
         [tahun]
       );
 
-      // Ambil total indikator per tatanan
+      // Ambil total indikator per tatanan (keterisian dihitung per 2 tahun: docYear1 & docYear2)
       const [indStats] = await pool.query(`
         SELECT 
           t.id,
@@ -68,24 +71,27 @@ const kksController = {
           t.icon,
           t.warna_tema,
           t.bobot,
-          COUNT(i.id) AS total_indikator,
-          COUNT(DISTINCT pm.id) AS total_diisi,
+          COUNT(DISTINCT i.id) AS total_indikator,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
         FROM kks_tatanan t
         LEFT JOIN kks_indikator i ON i.tatanan_id = t.id AND i.tahun = t.tahun
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = t.tahun
+        LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
         LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
         WHERE t.tahun = ?
         GROUP BY t.id, t.nomor_tatanan, t.nama_tatanan, t.icon, t.warna_tema, t.bobot
         ORDER BY t.urutan ASC, t.nomor_tatanan ASC
-      `, [tahun]);
+      `, [docYear1, docYear1, docYear2, docYear1, tahun]);
 
-      // Ambil total agregat
+      // Ambil total agregat (keterisian dihitung per 2 tahun: docYear1 & docYear2)
       const [globalStats] = await pool.query(`
         SELECT 
           COUNT(DISTINCT i.id) AS total_indikator,
-          COUNT(DISTINCT pm.id) AS total_diisi,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT bd.id) AS total_berkas,
           AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS rata_rata_skor
@@ -94,16 +100,17 @@ const kksController = {
         LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
         LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
         WHERE i.tahun = ?
-      `, [tahun]);
+      `, [docYear1, docYear1, docYear2, docYear1, tahun]);
 
       const global = globalStats[0] || {};
       const totalInd = global.total_indikator || 0;
       const totalDiisi = global.total_diisi || 0;
+      const totalSlotTerisi = global.total_slot_terisi || 0;
       const totalVerified = global.total_disetujui || 0;
       const avgScore = Math.round((global.rata_rata_skor || 0) * 10) / 10;
 
-      // Hitung persentase keterisian
-      const persentaseKeterisian = totalInd > 0 ? Math.round((totalDiisi / totalInd) * 100) : 0;
+      // Hitung persentase keterisian berdasarkan 2 tahun dokumen (totalInd * 2 slot)
+      const persentaseKeterisian = totalInd > 0 ? Math.min(Math.round((totalSlotTerisi / (totalInd * 2)) * 100), 100) : 0;
       const persentaseVerifikasi = totalInd > 0 ? Math.round((totalVerified / totalInd) * 100) : 0;
 
       // Tentukan Predikat Swasti Saba (prioritas dari nilai paling akhir Data Makro KKS SAMP)
@@ -168,7 +175,7 @@ const kksController = {
           },
           tatananSummary: indStats.map(item => ({
             ...item,
-            persentase: item.total_indikator > 0 ? Math.round((item.total_diisi / item.total_indikator) * 100) : 0,
+            persentase: item.total_indikator > 0 ? Math.min(Math.round((Number(item.total_slot_terisi || 0) / (item.total_indikator * 2)) * 100), 100) : 0,
             avg_skor: Math.round((item.avg_skor || 0) * 10) / 10
           }))
         }
@@ -184,6 +191,8 @@ const kksController = {
     try {
       await ensureKksTables();
       const tahun = parseInt(req.query.tahun || 2026, 10);
+      const docYear1 = tahun - 1;
+      const docYear2 = tahun;
 
       const [rows] = await pool.query(`
         SELECT 
@@ -191,10 +200,11 @@ const kksController = {
           COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya') AS singkatan_opd,
           COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya') AS nama_opd,
           COUNT(DISTINCT i.id) AS total_indikator,
-          COUNT(DISTINCT pm.id) AS total_diisi,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+          COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
           COUNT(DISTINCT bd.id) AS total_bukti,
-          COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, 2025) = 2025 THEN bd.id END) AS total_bukti_2025,
-          COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = 2026 THEN bd.id END) AS total_bukti_2026,
+          COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
+          COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'perlu_perbaikan' THEN pm.id END) AS total_revisi,
           AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
@@ -208,17 +218,17 @@ const kksController = {
           COALESCE(i.instansi_pengampu_id, 0),
           COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya'),
           COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya')
-      `, [tahun]);
+      `, [docYear1, docYear1, docYear2, docYear1, docYear1, docYear1, docYear2, tahun]);
 
       rows.sort((a, b) => {
-        const ratioA = Number(a.total_bukti || 0) / Math.max(Number(a.total_indikator || 0), 1);
-        const ratioB = Number(b.total_bukti || 0) / Math.max(Number(b.total_indikator || 0), 1);
+        const ratioA = Number(a.total_slot_terisi || 0) / Math.max(Number(a.total_indikator || 0) * 2, 1);
+        const ratioB = Number(b.total_slot_terisi || 0) / Math.max(Number(b.total_indikator || 0) * 2, 1);
         if (ratioB !== ratioA) return ratioB - ratioA;
         return Number(b.total_indikator || 0) - Number(a.total_indikator || 0);
       });
 
       const leaderboard = rows.map((r, idx) => {
-        const pct = r.total_indikator > 0 ? Math.round((r.total_bukti / r.total_indikator) * 100) : 0;
+        const pct = r.total_indikator > 0 ? Math.round((Number(r.total_slot_terisi || 0) / (r.total_indikator * 2)) * 100) : 0;
         return {
           rank: idx + 1,
           instansi_id: r.instansi_id,

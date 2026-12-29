@@ -638,14 +638,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       )}
 
       {/* 1. HORIZONTAL PILLS FOR TATANAN */}
-      <div className="bg-white rounded-2xl p-2 border border-slate-200/80 shadow-xs">
-        <div className="flex items-center gap-1.5 xl:justify-between overflow-x-auto no-scrollbar">
+      <div className="bg-slate-100/80 rounded-2xl p-1.5 border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
             onClick={() => handleSelectTatanan(null)}
-            className={`px-3.5 py-2 rounded-xl text-[13px] font-bold shrink-0 transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 lg:shrink lg:flex-1 flex items-center justify-center whitespace-nowrap transition-all duration-200 active:scale-[0.98] cursor-pointer ${
               activeTatananId === null
-                ? 'bg-emerald-700 text-white shadow-sm shadow-emerald-700/20 font-black'
-                : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-600/20 font-extrabold'
+                : 'bg-white/80 text-slate-600 border border-slate-200/60 hover:bg-white hover:text-emerald-700 hover:border-emerald-200 hover:shadow-2xs'
             }`}
           >
             Semua Tatanan
@@ -653,28 +653,33 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
 
           {tatananList.map((t) => {
             const hasMyTask = isAuthenticated && Boolean(user?.instansi_id) && Number(t.total_tugas_opd || 0) > 0;
+            const isActive = activeTatananId === t.id;
             return (
               <button
                 key={t.id}
                 onClick={() => handleSelectTatanan(t.id)}
                 title={hasMyTask ? `Ada ${t.total_tugas_opd} indikator tugas pengisian dinas Anda di tatanan ini` : undefined}
-                className={`px-3 py-2 rounded-xl text-[13px] font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
-                  activeTatananId === t.id
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20 font-black'
-                    : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+                className={`group px-2.5 py-2 rounded-xl text-xs font-bold shrink-0 lg:shrink lg:flex-1 transition-all duration-200 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  isActive
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-600/20 font-extrabold'
+                    : 'bg-white/80 text-slate-600 border border-slate-200/60 hover:bg-white hover:text-emerald-700 hover:border-emerald-200 hover:shadow-2xs'
                 }`}
               >
                 {hasMyTask && (
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
-                      activeTatananId === t.id ? 'bg-amber-300' : 'bg-amber-500'
+                      isActive
+                        ? 'bg-amber-300 ring-2 ring-amber-300/30'
+                        : 'bg-amber-500 ring-2 ring-amber-500/20'
                     }`}
                   />
                 )}
                 <span>{t.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${t.nomor_tatanan}`}</span>
                 {t.total_indikator !== undefined && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-black ${
-                    activeTatananId === t.id ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-200 text-slate-700'
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums leading-none transition-colors ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 text-slate-500 group-hover:bg-emerald-50 group-hover:text-emerald-700'
                   }`}>
                     {t.total_indikator}
                   </span>

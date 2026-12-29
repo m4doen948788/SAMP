@@ -45,7 +45,7 @@ export const KksLayout: React.FC<Props> = ({
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition-colors shrink-0 whitespace-nowrap cursor-pointer border border-slate-200/80"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>SAMP</span>
+                  <span>Dashboard Utama</span>
                 </button>
               )}
 

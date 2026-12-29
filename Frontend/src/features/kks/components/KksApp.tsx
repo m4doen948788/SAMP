@@ -286,12 +286,14 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
                         {opd.total_indikator}
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        <div className="font-black text-emerald-700">{opd.total_bukti}</div>
-                        <div className="flex items-center justify-center gap-1 mt-0.5 text-[10px] font-bold">
-                          <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                        <div className={`text-sm font-black tabular-nums leading-none ${opd.total_bukti > 0 ? 'text-emerald-700' : 'text-slate-300'}`}>
+                          {opd.total_bukti}
+                        </div>
+                        <div className="inline-flex items-center divide-x divide-slate-200/80 mt-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[10px] font-bold tabular-nums overflow-hidden">
+                          <span className={`px-2 py-0.5 ${(opd.total_bukti_2025 ?? 0) > 0 ? 'bg-emerald-50/90 text-emerald-700' : 'text-slate-400'}`}>
                             2025: {opd.total_bukti_2025 ?? 0}
                           </span>
-                          <span className="px-1.5 py-0.2 rounded bg-teal-50 text-teal-700 border border-teal-200/70">
+                          <span className={`px-2 py-0.5 ${(opd.total_bukti_2026 ?? 0) > 0 ? 'bg-teal-50/90 text-teal-700' : 'text-slate-400'}`}>
                             2026: {opd.total_bukti_2026 ?? 0}
                           </span>
                         </div>
