@@ -4,6 +4,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
 const xlsx = require('xlsx');
+const ExcelJS = require('exceljs');
+const bcrypt = require('bcryptjs');
 const { ensureKksTables } = require('../models/kksMigration');
 
 // Auto-ensure KKS tables and seed data on startup
@@ -1178,7 +1180,827 @@ const kksController = {
       console.error('KKS syncMasterData error:', err);
       res.status(500).json({ success: false, message: 'Gagal sinkronisasi data master KKS', error: err.message });
     }
+  },
+
+  // 18. Profil Dinas User yang Login (Nama Dinas, PIC, Indikator & Tingkat Keterisian)
+  getOpdProfile: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const requestedInstansiId = req.query.instansi_id ? parseInt(req.query.instansi_id, 10) : null;
+      const instansiId = (isBapperidaOrAdmin && requestedInstansiId) ? requestedInstansiId : user.instansi_id;
+      const tahun = parseInt(req.query.tahun || 2026, 10);
+
+      if (!instansiId) {
+        return res.status(400).json({
+          success: false,
+          message: 'Akun Anda belum terhubung ke instansi/dinas tertentu.'
+        });
+      }
+
+      // 1. Data Instansi / Dinas
+      const [instRows] = await pool.query(
+        'SELECT id, instansi, singkatan FROM master_instansi_daerah WHERE id = ? LIMIT 1',
+        [instansiId]
+      );
+      if (instRows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Data instansi/dinas tidak ditemukan.'
+        });
+      }
+      const instansi = instRows[0];
+
+      // 2. Daftar PIC KKS (dari tabel penugasan tematik kode_program = 'KKS')
+      const [picRows] = await pool.query(`
+        SELECT
+          ppt.id AS penugasan_id,
+          pp.id,
+          ppt.peran,
+          ppt.kode_program,
+          COALESCE(
+            NULLIF(TRIM(pp.nama_lengkap), ''),
+            CONCAT(
+              IF(pp.gelar_depan IS NOT NULL AND pp.gelar_depan != '', CONCAT(pp.gelar_depan, ' '), ''),
+              pp.nama,
+              IF(pp.gelar_belakang IS NOT NULL AND pp.gelar_belakang != '', CONCAT(', ', pp.gelar_belakang), '')
+            )
+          ) AS nama_lengkap,
+          pp.nip,
+          pp.email,
+          pp.no_hp,
+          j.jabatan AS jabatan_nama,
+          b.nama_bidang AS bidang_nama,
+          b.singkatan AS bidang_singkatan,
+          u.username,
+          pp.tipe_user_id
+        FROM pegawai_penugasan_tematik ppt
+        JOIN profil_pegawai pp ON pp.id = ppt.profil_pegawai_id
+        LEFT JOIN master_jabatan j ON pp.jabatan_id = j.id
+        LEFT JOIN master_bidang_instansi b ON pp.bidang_id = b.id
+        LEFT JOIN users u ON u.profil_pegawai_id = pp.id
+        WHERE ppt.instansi_id = ?
+          AND ppt.kode_program = 'KKS'
+          AND ppt.is_active = 1
+          AND (pp.is_active IS NULL OR pp.is_active = 1)
+        ORDER BY FIELD(ppt.peran, 'Koordinator', 'PIC', 'Operator', 'Tim Teknis') ASC, nama_lengkap ASC
+      `, [instansiId]);
+
+      // 3. Daftar Indikator yang Diampu (Pengampu Utama + Crosscutting) & Keterisian pada Periode Terpilih
+      const [indRows] = await pool.query(`
+        SELECT
+          i.id,
+          i.tahun,
+          i.tatanan_id,
+          t.nomor_tatanan,
+          t.nama_tatanan,
+          i.nomor_indikator,
+          i.nama_indikator,
+          i.instansi_pengampu_id,
+          i.crosscutting_instansi_ids,
+          CASE WHEN i.instansi_pengampu_id = ? THEN 1 ELSE 0 END AS is_pengampu_utama,
+          pm.id AS penilaian_id,
+          pm.skor_provinsi,
+          pm.skor_nasional,
+          pm.skor_mandiri,
+          pm.catatan,
+          COUNT(DISTINCT bd.id) AS total_bukti,
+          COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, 2025) = 2025 THEN bd.id END) AS total_bukti_2025,
+          COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = 2026 THEN bd.id END) AS total_bukti_2026
+        FROM kks_indikator i
+        JOIN kks_tatanan t ON t.id = i.tatanan_id
+        LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
+        LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
+        WHERE i.tahun = ?
+          AND (
+            i.instansi_pengampu_id = ?
+            OR FIND_IN_SET(?, REPLACE(COALESCE(i.crosscutting_instansi_ids, ''), ' ', '')) > 0
+          )
+        GROUP BY
+          i.id, i.tahun, i.tatanan_id, t.nomor_tatanan, t.nama_tatanan, t.urutan,
+          i.nomor_indikator, i.nama_indikator, i.instansi_pengampu_id, i.crosscutting_instansi_ids, i.urutan,
+          pm.id, pm.skor_provinsi, pm.skor_nasional, pm.skor_mandiri, pm.catatan
+        ORDER BY t.urutan ASC, t.nomor_tatanan ASC, CAST(i.nomor_indikator AS UNSIGNED) ASC, i.urutan ASC
+      `, [instansiId, tahun, instansiId, String(instansiId)]);
+
+      const totalIndikator = indRows.length;
+      const totalPengampuUtama = indRows.filter(r => Number(r.is_pengampu_utama) === 1).length;
+      const totalCrosscutting = totalIndikator - totalPengampuUtama;
+      const totalTerisiBerkas = indRows.filter(r => Number(r.total_bukti) > 0).length;
+      const totalBukti = indRows.reduce((sum, r) => sum + Number(r.total_bukti || 0), 0);
+      const totalBukti2025 = indRows.reduce((sum, r) => sum + Number(r.total_bukti_2025 || 0), 0);
+      const totalBukti2026 = indRows.reduce((sum, r) => sum + Number(r.total_bukti_2026 || 0), 0);
+      const persentaseKeterisian = totalIndikator > 0 ? Math.round((totalTerisiBerkas / totalIndikator) * 100) : 0;
+
+      const avgSkorRaw = totalIndikator > 0
+        ? indRows.reduce((sum, r) => sum + Number(r.skor_provinsi ?? r.skor_nasional ?? r.skor_mandiri ?? 0), 0) / totalIndikator
+        : 0;
+      const avgSkor = Math.round(avgSkorRaw * 10) / 10;
+
+      res.status(200).json({
+        success: true,
+        data: {
+          instansi: {
+            id: instansi.id,
+            nama: instansi.instansi,
+            singkatan: instansi.singkatan || instansi.instansi
+          },
+          tahun,
+          can_manage_pic: isBapperidaOrAdmin || Number(user.instansi_id) === Number(instansi.id),
+          pics: picRows,
+          summary: {
+            total_indikator: totalIndikator,
+            total_pengampu_utama: totalPengampuUtama,
+            total_crosscutting: totalCrosscutting,
+            total_terisi_berkas: totalTerisiBerkas,
+            persentase_keterisian: persentaseKeterisian,
+            total_bukti: totalBukti,
+            total_bukti_2025: totalBukti2025,
+            total_bukti_2026: totalBukti2026,
+            avg_skor: avgSkor
+          },
+          indikator: indRows
+        }
+      });
+    } catch (err) {
+      console.error('KKS getOpdProfile error:', err);
+      res.status(500).json({ success: false, message: 'Gagal memuat profil dinas', error: err.message });
+    }
+  },
+
+  // 19. Laporan Keterisian (Semua / Per Tatanan / Per Dinas)
+  getLaporanKeterisian: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const tahun = parseInt(req.query.tahun || 2026, 10);
+      const tatananId = req.query.tatanan_id ? parseInt(req.query.tatanan_id, 10) : null;
+      const reqInstansiId = req.query.instansi_id ? parseInt(req.query.instansi_id, 10) : null;
+      const scopedInstansiId = isBapperidaOrAdmin ? reqInstansiId : (user.instansi_id || -1);
+
+      const data = await buildLaporanKeterisianData({
+        tahun,
+        tatananId,
+        instansiId: scopedInstansiId
+      });
+
+      res.status(200).json({
+        success: true,
+        data: {
+          tahun,
+          scoped_instansi_id: scopedInstansiId,
+          ...data
+        }
+      });
+    } catch (err) {
+      console.error('KKS getLaporanKeterisian error:', err);
+      res.status(500).json({ success: false, message: 'Gagal memuat laporan keterisian', error: err.message });
+    }
+  },
+
+  // 20. Export Excel Laporan Keterisian (.xlsx) dengan styling rapi & modern (ExcelJS)
+  exportLaporanKeterisian: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const tahun = parseInt(req.query.tahun || 2026, 10);
+      const mode = String(req.query.mode || 'all');
+      const tatananId = req.query.tatanan_id ? parseInt(req.query.tatanan_id, 10) : null;
+      const reqInstansiId = req.query.instansi_id ? parseInt(req.query.instansi_id, 10) : null;
+      const scopedInstansiId = isBapperidaOrAdmin ? reqInstansiId : (user.instansi_id || -1);
+
+      const data = await buildLaporanKeterisianData({
+        tahun,
+        tatananId,
+        instansiId: scopedInstansiId
+      });
+
+      const docYear1 = tahun - 1;
+      const docYear2 = tahun;
+      const labelTahun = tahun === 2026 ? 2027 : tahun;
+      const printedDate = new Date().toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric'
+      });
+
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'SAMP - Sistem Kabupaten Kota Sehat';
+      wb.created = new Date();
+
+      const buildStyledSheet = (sheetName, subtitleText, columns, rows) => {
+        const ws = wb.addWorksheet(sheetName, {
+          views: [{ state: 'frozen', ySplit: 4 }]
+        });
+
+        const colCount = columns.length;
+        const lastColLetter = ws.getColumn(colCount).letter;
+
+        // Row 1: Title Banner
+        ws.mergeCells(`A1:${lastColLetter}1`);
+        const titleCell = ws.getCell('A1');
+        titleCell.value = 'LAPORAN KETERISIAN BUKTI DUKUNG KABUPATEN KOTA SEHAT (KKS)';
+        titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF065F46' } };
+        titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+        titleCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        ws.getRow(1).height = 28;
+
+        // Row 2: Subtitle
+        ws.mergeCells(`A2:${lastColLetter}2`);
+        const subCell = ws.getCell('A2');
+        subCell.value = `${subtitleText}  •  Periode Penilaian ${labelTahun}  •  Dicetak ${printedDate}`;
+        subCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+        subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+        subCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        ws.getRow(2).height = 20;
+
+        // Row 3: Spacer
+        ws.getRow(3).height = 8;
+
+        // Column widths & properties
+        columns.forEach((col, i) => {
+          const excelCol = ws.getColumn(i + 1);
+          excelCol.width = col.width;
+        });
+
+        // Row 4: Table Header
+        const headerRow = ws.getRow(4);
+        headerRow.height = 28;
+        columns.forEach((col, i) => {
+          const cell = headerRow.getCell(i + 1);
+          cell.value = col.header;
+          cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF059669' } };
+          cell.alignment = {
+            horizontal: col.align || 'center',
+            vertical: 'middle',
+            wrapText: true
+          };
+          cell.border = {
+            top: { style: 'thin', color: { argb: 'FF047857' } },
+            bottom: { style: 'medium', color: { argb: 'FF047857' } },
+            left: { style: 'thin', color: { argb: 'FF10B981' } },
+            right: { style: 'thin', color: { argb: 'FF10B981' } }
+          };
+        });
+
+        ws.autoFilter = `A4:${lastColLetter}4`;
+
+        // Data Rows
+        rows.forEach((rowObj, rIdx) => {
+          const excelRow = ws.getRow(5 + rIdx);
+          excelRow.height = 24;
+          const isEven = rIdx % 2 === 1;
+          const baseFill = isEven ? 'FFF8FAFC' : 'FFFFFFFF';
+
+          columns.forEach((col, cIdx) => {
+            const cell = excelRow.getCell(cIdx + 1);
+            const val = rowObj[col.key];
+            cell.value = val;
+            cell.font = { name: 'Calibri', size: 10.5, color: { argb: 'FF1E293B' }, bold: Boolean(col.bold) };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: baseFill } };
+            cell.alignment = {
+              horizontal: col.align || 'left',
+              vertical: 'middle',
+              wrapText: Boolean(col.wrap)
+            };
+            cell.border = {
+              top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+              bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+              left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+              right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
+            };
+
+            if (col.numFmt) {
+              cell.numFmt = col.numFmt;
+            }
+
+            // Conditional badge style for percentage column
+            if (col.key === 'persentase_upload') {
+              const pct = Number(val || 0);
+              cell.font = {
+                name: 'Calibri',
+                size: 10.5,
+                bold: true,
+                color: { argb: pct >= 80 ? 'FF166534' : pct >= 50 ? 'FF92400E' : 'FF9F1239' }
+              };
+              cell.fill = {
+                type: 'pattern',
+                pattern: 'solid',
+                fgColor: { argb: pct >= 80 ? 'FFDCFCE7' : pct >= 50 ? 'FFFEF3C7' : 'FFFFE4E6' }
+              };
+            }
+          });
+        });
+
+        // Summary Total Row
+        if (rows.length > 0) {
+          const totalRowIdx = 5 + rows.length;
+          const totalRow = ws.getRow(totalRowIdx);
+          totalRow.height = 26;
+
+          const sumInd = rows.reduce((s, r) => s + Number(r.total_indikator || 0), 0);
+          const sumDiisi = rows.reduce((s, r) => s + Number(r.total_diisi || 0), 0);
+          const sumB25 = rows.reduce((s, r) => s + Number(r.total_bukti_2025 || 0), 0);
+          const sumB26 = rows.reduce((s, r) => s + Number(r.total_bukti_2026 || 0), 0);
+          const sumBukti = rows.reduce((s, r) => s + Number(r.total_bukti || 0), 0);
+          const avgPct = Math.round((rows.reduce((s, r) => s + Number(r.persentase_upload || 0), 0) / rows.length) * 10) / 10;
+          const avgScore = Math.round((rows.reduce((s, r) => s + Number(r.avg_skor || 0), 0) / rows.length) * 10) / 10;
+
+          columns.forEach((col, cIdx) => {
+            const cell = totalRow.getCell(cIdx + 1);
+            if (cIdx === 0) {
+              cell.value = '';
+            } else if (cIdx === 1) {
+              cell.value = 'TOTAL / RATA-RATA';
+            } else if (col.key === 'total_indikator') {
+              cell.value = sumInd;
+            } else if (col.key === 'total_diisi') {
+              cell.value = sumDiisi;
+            } else if (col.key === 'total_bukti_2025') {
+              cell.value = sumB25;
+            } else if (col.key === 'total_bukti_2026') {
+              cell.value = sumB26;
+            } else if (col.key === 'total_bukti') {
+              cell.value = sumBukti;
+            } else if (col.key === 'persentase_upload') {
+              cell.value = avgPct;
+            } else if (col.key === 'avg_skor') {
+              cell.value = avgScore;
+            } else {
+              cell.value = '';
+            }
+
+            cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+            cell.alignment = { horizontal: col.align || 'left', vertical: 'middle' };
+            cell.border = {
+              top: { style: 'medium', color: { argb: 'FF059669' } },
+              bottom: { style: 'medium', color: { argb: 'FF059669' } },
+              left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+              right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+            };
+          });
+        }
+      };
+
+      const tatananCols = [
+        { key: 'no', header: 'No', width: 6, align: 'center' },
+        { key: 'tatanan_kode', header: 'Tatanan', width: 16, align: 'left', bold: true },
+        { key: 'nama_tatanan', header: 'Nama Tatanan', width: 42, align: 'left', wrap: true },
+        { key: 'total_indikator', header: 'Jml Indikator', width: 15, align: 'center', numFmt: '#,##0' },
+        { key: 'total_diisi', header: 'Indikator Terisi', width: 16, align: 'center', numFmt: '#,##0' },
+        { key: 'persentase_upload', header: 'Keterisian (%)', width: 15, align: 'center', numFmt: '0"%"' },
+        { key: 'total_bukti_2025', header: `Berkas ${docYear1}`, width: 14, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti_2026', header: `Berkas ${docYear2}`, width: 14, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti', header: 'Total Berkas', width: 14, align: 'center', numFmt: '#,##0', bold: true },
+        { key: 'avg_skor', header: 'Rata-Rata Skor', width: 16, align: 'right', numFmt: '0.0', bold: true }
+      ];
+
+      const opdCols = [
+        { key: 'no', header: 'No', width: 6, align: 'center' },
+        { key: 'singkatan_opd', header: 'Singkatan OPD', width: 18, align: 'left', bold: true },
+        { key: 'nama_opd', header: 'Nama Perangkat Daerah (OPD)', width: 44, align: 'left', wrap: true },
+        { key: 'total_indikator', header: 'Jml Indikator', width: 15, align: 'center', numFmt: '#,##0' },
+        { key: 'total_diisi', header: 'Indikator Terisi', width: 16, align: 'center', numFmt: '#,##0' },
+        { key: 'persentase_upload', header: 'Keterisian (%)', width: 15, align: 'center', numFmt: '0"%"' },
+        { key: 'total_bukti_2025', header: `Berkas ${docYear1}`, width: 14, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti_2026', header: `Berkas ${docYear2}`, width: 14, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti', header: 'Total Berkas', width: 14, align: 'center', numFmt: '#,##0', bold: true },
+        { key: 'avg_skor', header: 'Rata-Rata Skor', width: 16, align: 'right', numFmt: '0.0', bold: true }
+      ];
+
+      const matrixCols = [
+        { key: 'no', header: 'No', width: 6, align: 'center' },
+        { key: 'tatanan_kode', header: 'Tatanan', width: 15, align: 'left', bold: true },
+        { key: 'nama_tatanan', header: 'Nama Tatanan', width: 34, align: 'left', wrap: true },
+        { key: 'singkatan_opd', header: 'Singkatan OPD', width: 16, align: 'left', bold: true },
+        { key: 'nama_opd', header: 'Nama Perangkat Daerah (OPD)', width: 36, align: 'left', wrap: true },
+        { key: 'total_indikator', header: 'Jml Indikator', width: 14, align: 'center', numFmt: '#,##0' },
+        { key: 'total_diisi', header: 'Indikator Terisi', width: 15, align: 'center', numFmt: '#,##0' },
+        { key: 'persentase_upload', header: 'Keterisian (%)', width: 15, align: 'center', numFmt: '0"%"' },
+        { key: 'total_bukti_2025', header: `Berkas ${docYear1}`, width: 13, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti_2026', header: `Berkas ${docYear2}`, width: 13, align: 'center', numFmt: '#,##0' },
+        { key: 'total_bukti', header: 'Total Berkas', width: 14, align: 'center', numFmt: '#,##0', bold: true },
+        { key: 'avg_skor', header: 'Rata-Rata Skor', width: 15, align: 'right', numFmt: '0.0', bold: true }
+      ];
+
+      const prepTatananRows = data.per_tatanan.map((r, i) => ({
+        ...r,
+        no: i + 1,
+        tatanan_kode: r.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${r.nomor_tatanan}`
+      }));
+      const prepOpdRows = data.per_opd.map((r, i) => ({ ...r, no: i + 1 }));
+      const prepMatrixRows = data.tatanan_x_opd.map((r, i) => ({
+        ...r,
+        no: i + 1,
+        tatanan_kode: r.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${r.nomor_tatanan}`
+      }));
+
+      if (mode === 'tatanan') {
+        buildStyledSheet('Per Tatanan', 'Rekapitulasi Per Tatanan', tatananCols, prepTatananRows);
+      } else if (mode === 'opd') {
+        buildStyledSheet('Per Dinas', 'Rekapitulasi Per Perangkat Daerah (OPD)', opdCols, prepOpdRows);
+      } else {
+        buildStyledSheet('Per Tatanan & Dinas', 'Rekapitulasi Per Tatanan dan Perangkat Daerah', matrixCols, prepMatrixRows);
+        buildStyledSheet('Ringkasan Tatanan', 'Rekapitulasi Per Tatanan', tatananCols, prepTatananRows);
+        if (!scopedInstansiId) {
+          buildStyledSheet('Ringkasan Dinas', 'Rekapitulasi Per Perangkat Daerah (OPD)', opdCols, prepOpdRows);
+        }
+      }
+
+      const buf = await wb.xlsx.writeBuffer();
+      const filename = `Laporan_Keterisian_KKS_${labelTahun}_${mode}.xlsx`;
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(Buffer.from(buf));
+    } catch (err) {
+      console.error('KKS exportLaporanKeterisian error:', err);
+      res.status(500).json({ success: false, message: 'Gagal mengunduh laporan Excel', error: err.message });
+    }
+  },
+
+  // 21. Kelola PIC KKS (Ambil Daftar PIC & Kandidat Pegawai SAMP pada OPD)
+  getOpdPicList: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const reqInstansiId = req.query.instansi_id ? parseInt(req.query.instansi_id, 10) : null;
+      const instansiId = (isBapperidaOrAdmin && reqInstansiId) ? reqInstansiId : user.instansi_id;
+
+      if (!instansiId) {
+        return res.status(400).json({ success: false, message: 'Instansi ID wajib disertakan!' });
+      }
+
+      const [pics] = await pool.query(`
+        SELECT
+          ppt.id AS penugasan_id,
+          pp.id,
+          ppt.instansi_id,
+          ppt.peran,
+          ppt.kode_program,
+          ppt.is_active,
+          COALESCE(
+            NULLIF(TRIM(pp.nama_lengkap), ''),
+            CONCAT(
+              IF(pp.gelar_depan IS NOT NULL AND pp.gelar_depan != '', CONCAT(pp.gelar_depan, ' '), ''),
+              pp.nama,
+              IF(pp.gelar_belakang IS NOT NULL AND pp.gelar_belakang != '', CONCAT(', ', pp.gelar_belakang), '')
+            )
+          ) AS nama_lengkap,
+          pp.nip,
+          pp.email,
+          pp.no_hp,
+          j.jabatan AS jabatan_nama,
+          b.nama_bidang AS bidang_nama,
+          b.singkatan AS bidang_singkatan,
+          u.username
+        FROM pegawai_penugasan_tematik ppt
+        JOIN profil_pegawai pp ON pp.id = ppt.profil_pegawai_id
+        LEFT JOIN master_jabatan j ON pp.jabatan_id = j.id
+        LEFT JOIN master_bidang_instansi b ON pp.bidang_id = b.id
+        LEFT JOIN users u ON u.profil_pegawai_id = pp.id
+        WHERE ppt.instansi_id = ?
+          AND ppt.kode_program = 'KKS'
+          AND ppt.is_active = 1
+          AND (pp.is_active IS NULL OR pp.is_active = 1)
+        ORDER BY FIELD(ppt.peran, 'Koordinator', 'PIC', 'Operator', 'Tim Teknis') ASC, nama_lengkap ASC
+      `, [instansiId]);
+
+      const [candidates] = await pool.query(`
+        SELECT
+          pp.id,
+          COALESCE(
+            NULLIF(TRIM(pp.nama_lengkap), ''),
+            CONCAT(
+              IF(pp.gelar_depan IS NOT NULL AND pp.gelar_depan != '', CONCAT(pp.gelar_depan, ' '), ''),
+              pp.nama,
+              IF(pp.gelar_belakang IS NOT NULL AND pp.gelar_belakang != '', CONCAT(', ', pp.gelar_belakang), '')
+            )
+          ) AS nama_lengkap,
+          pp.nip,
+          pp.email,
+          pp.no_hp,
+          j.jabatan AS jabatan_nama,
+          b.nama_bidang AS bidang_nama,
+          u.username
+        FROM profil_pegawai pp
+        LEFT JOIN master_jabatan j ON pp.jabatan_id = j.id
+        LEFT JOIN master_bidang_instansi b ON pp.bidang_id = b.id
+        LEFT JOIN users u ON u.profil_pegawai_id = pp.id
+        LEFT JOIN pegawai_penugasan_tematik ppt
+          ON ppt.profil_pegawai_id = pp.id AND ppt.kode_program = 'KKS' AND ppt.is_active = 1
+        WHERE pp.instansi_id = ?
+          AND (pp.is_active IS NULL OR pp.is_active = 1)
+          AND ppt.id IS NULL
+        ORDER BY nama_lengkap ASC
+      `, [instansiId]);
+
+      res.status(200).json({
+        success: true,
+        data: { instansi_id: instansiId, pics, candidates }
+      });
+    } catch (err) {
+      console.error('KKS getOpdPicList error:', err);
+      res.status(500).json({ success: false, message: 'Gagal memuat daftar PIC KKS', error: err.message });
+    }
+  },
+
+  // 22. Tambah PIC KKS (Pilih dari SAMP atau Daftarkan Pegawai Baru SAMP + Assign PIC KKS)
+  addOpdPic: async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const {
+        instansi_id,
+        profil_pegawai_id,
+        peran = 'PIC',
+        create_new_user = false,
+        nama_lengkap,
+        nip,
+        email,
+        no_hp,
+        username,
+        password
+      } = req.body;
+
+      const targetInstansiId = isBapperidaOrAdmin && instansi_id ? parseInt(instansi_id, 10) : user.instansi_id;
+      if (!targetInstansiId) {
+        conn.release();
+        return res.status(400).json({ success: false, message: 'Instansi/Dinas wajib dipilih!' });
+      }
+      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(targetInstansiId)) {
+        conn.release();
+        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin mengelola PIC dinas lain.' });
+      }
+
+      await conn.beginTransaction();
+      let finalProfilId = profil_pegawai_id ? parseInt(profil_pegawai_id, 10) : null;
+
+      if (create_new_user) {
+        if (!nama_lengkap || !username || !password) {
+          await conn.rollback();
+          conn.release();
+          return res.status(400).json({ success: false, message: 'Nama lengkap, username, dan password wajib diisi!' });
+        }
+
+        const cleanUsername = String(username).trim();
+        const [dupUser] = await conn.query('SELECT id FROM users WHERE username = ? LIMIT 1', [cleanUsername]);
+        if (dupUser.length > 0) {
+          await conn.rollback();
+          conn.release();
+          return res.status(400).json({ success: false, message: `Username "${cleanUsername}" sudah digunakan di SAMP!` });
+        }
+
+        const hashedPassword = await bcrypt.hash(String(password), 10);
+        const [insPp] = await conn.query(`
+          INSERT INTO profil_pegawai (
+            nama, nama_lengkap, nip, email, no_hp, instansi_id, tipe_user_id, is_active
+          ) VALUES (?, ?, ?, ?, ?, ?, 2, 1)
+        `, [
+          String(nama_lengkap).trim(),
+          String(nama_lengkap).trim(),
+          nip ? String(nip).trim() : null,
+          email ? String(email).trim() : null,
+          no_hp ? String(no_hp).trim() : null,
+          targetInstansiId
+        ]);
+        finalProfilId = insPp.insertId;
+
+        await conn.query(
+          'INSERT INTO users (username, password, profil_pegawai_id) VALUES (?, ?, ?)',
+          [cleanUsername, hashedPassword, finalProfilId]
+        );
+      } else {
+        if (!finalProfilId) {
+          await conn.rollback();
+          conn.release();
+          return res.status(400).json({ success: false, message: 'Harap pilih pegawai terlebih dahulu!' });
+        }
+        const [ppRows] = await conn.query(
+          'SELECT id, instansi_id FROM profil_pegawai WHERE id = ? LIMIT 1',
+          [finalProfilId]
+        );
+        if (ppRows.length === 0) {
+          await conn.rollback();
+          conn.release();
+          return res.status(404).json({ success: false, message: 'Data pegawai tidak ditemukan di SAMP.' });
+        }
+      }
+
+      await conn.query(`
+        INSERT INTO pegawai_penugasan_tematik (
+          profil_pegawai_id, instansi_id, kode_program, peran, is_active, assigned_by
+        ) VALUES (?, ?, 'KKS', ?, 1, ?)
+        ON DUPLICATE KEY UPDATE
+          instansi_id = VALUES(instansi_id),
+          peran = VALUES(peran),
+          is_active = 1,
+          assigned_by = VALUES(assigned_by)
+      `, [finalProfilId, targetInstansiId, String(peran || 'PIC').trim(), user.id || null]);
+
+      await conn.commit();
+      conn.release();
+
+      res.status(200).json({
+        success: true,
+        message: create_new_user
+          ? 'Pegawai baru berhasil didaftarkan ke SAMP & ditugaskan sebagai PIC KKS!'
+          : 'Pegawai berhasil ditambahkan sebagai PIC KKS!'
+      });
+    } catch (err) {
+      try { await conn.rollback(); } catch (e) { /* ignore */ }
+      conn.release();
+      console.error('KKS addOpdPic error:', err);
+      res.status(500).json({ success: false, message: 'Gagal menambahkan PIC KKS', error: err.message });
+    }
+  },
+
+  // 23. Edit Peran PIC KKS
+  updateOpdPic: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const { id } = req.params;
+      const { peran } = req.body;
+
+      const [rows] = await pool.query(
+        "SELECT id, instansi_id FROM pegawai_penugasan_tematik WHERE id = ? AND kode_program = 'KKS' LIMIT 1",
+        [id]
+      );
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Data penugasan PIC KKS tidak ditemukan.' });
+      }
+      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(rows[0].instansi_id)) {
+        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin mengubah PIC dinas lain.' });
+      }
+
+      await pool.query(
+        'UPDATE pegawai_penugasan_tematik SET peran = ? WHERE id = ?',
+        [String(peran || 'PIC').trim(), id]
+      );
+
+      res.status(200).json({ success: true, message: 'Peran PIC KKS berhasil diperbarui!' });
+    } catch (err) {
+      console.error('KKS updateOpdPic error:', err);
+      res.status(500).json({ success: false, message: 'Gagal memperbarui PIC KKS', error: err.message });
+    }
+  },
+
+  // 24. Hapus Penugasan PIC KKS (Pegawai & Akun SAMP tetap aman)
+  deleteOpdPic: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
+      const { id } = req.params;
+
+      const [rows] = await pool.query(
+        "SELECT id, instansi_id FROM pegawai_penugasan_tematik WHERE id = ? AND kode_program = 'KKS' LIMIT 1",
+        [id]
+      );
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Data penugasan PIC KKS tidak ditemukan.' });
+      }
+      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(rows[0].instansi_id)) {
+        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin menghapus PIC dinas lain.' });
+      }
+
+      await pool.query("DELETE FROM pegawai_penugasan_tematik WHERE id = ? AND kode_program = 'KKS'", [id]);
+      res.status(200).json({ success: true, message: 'Penugasan PIC KKS berhasil dihapus (akun SAMP tetap aktif).' });
+    } catch (err) {
+      console.error('KKS deleteOpdPic error:', err);
+      res.status(500).json({ success: false, message: 'Gagal menghapus PIC KKS', error: err.message });
+    }
   }
 };
+
+async function buildLaporanKeterisianData({ tahun, tatananId = null, instansiId = null }) {
+  const docYear1 = tahun - 1;
+  const docYear2 = tahun;
+
+  const whereParts = ['i.tahun = ?'];
+  const params = [docYear1, docYear1, docYear2, docYear1, docYear1, docYear1, docYear2, tahun];
+
+  if (tatananId) {
+    whereParts.push('i.tatanan_id = ?');
+    params.push(tatananId);
+  }
+  if (instansiId) {
+    whereParts.push('(i.instansi_pengampu_id = ? OR FIND_IN_SET(?, REPLACE(COALESCE(i.crosscutting_instansi_ids, ""), " ", "")) > 0)');
+    params.push(instansiId, String(instansiId));
+  }
+
+  const whereSql = whereParts.join(' AND ');
+
+  const formatMetricRow = (r) => {
+    const totalInd = Number(r.total_indikator || 0);
+    const totalSlot = Number(r.total_slot_terisi || 0);
+    const pct = totalInd > 0 ? Math.min(Math.round((totalSlot / (totalInd * 2)) * 100), 100) : 0;
+    return {
+      ...r,
+      total_indikator: totalInd,
+      total_diisi: Number(r.total_diisi || 0),
+      total_bukti: Number(r.total_bukti || 0),
+      total_bukti_2025: Number(r.total_bukti_2025 || 0),
+      total_bukti_2026: Number(r.total_bukti_2026 || 0),
+      persentase_upload: pct,
+      avg_skor: Math.round((Number(r.avg_skor) || 0) * 10) / 10
+    };
+  };
+
+  const [tatananRows] = await pool.query(`
+    SELECT
+      t.id AS tatanan_id,
+      t.nomor_tatanan,
+      t.nama_tatanan,
+      t.urutan,
+      COUNT(DISTINCT i.id) AS total_indikator,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
+      COUNT(DISTINCT bd.id) AS total_bukti,
+      COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
+      COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
+      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+    FROM kks_indikator i
+    JOIN kks_tatanan t ON t.id = i.tatanan_id
+    LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
+    LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
+    LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
+    WHERE ${whereSql}
+    GROUP BY t.id, t.nomor_tatanan, t.nama_tatanan, t.urutan
+    ORDER BY t.urutan ASC, t.nomor_tatanan ASC
+  `, params);
+
+  const [opdRows] = await pool.query(`
+    SELECT
+      COALESCE(i.instansi_pengampu_id, 0) AS instansi_id,
+      COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya') AS singkatan_opd,
+      COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya') AS nama_opd,
+      COUNT(DISTINCT i.id) AS total_indikator,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
+      COUNT(DISTINCT bd.id) AS total_bukti,
+      COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
+      COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
+      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+    FROM kks_indikator i
+    LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id
+    LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
+    LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
+    LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
+    WHERE ${whereSql}
+    GROUP BY
+      COALESCE(i.instansi_pengampu_id, 0),
+      COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya'),
+      COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya')
+    ORDER BY singkatan_opd ASC
+  `, params);
+
+  const [matrixRows] = await pool.query(`
+    SELECT
+      t.id AS tatanan_id,
+      t.nomor_tatanan,
+      t.nama_tatanan,
+      t.urutan,
+      COALESCE(i.instansi_pengampu_id, 0) AS instansi_id,
+      COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya') AS singkatan_opd,
+      COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya') AS nama_opd,
+      COUNT(DISTINCT i.id) AS total_indikator,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
+      COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
+      COUNT(DISTINCT bd.id) AS total_bukti,
+      COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
+      COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
+      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+    FROM kks_indikator i
+    JOIN kks_tatanan t ON t.id = i.tatanan_id
+    LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id
+    LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
+    LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
+    LEFT JOIN kks_verifikasi v ON v.penilaian_id = pm.id
+    WHERE ${whereSql}
+    GROUP BY
+      t.id, t.nomor_tatanan, t.nama_tatanan, t.urutan,
+      COALESCE(i.instansi_pengampu_id, 0),
+      COALESCE(inst.singkatan, i.instansi_pengampu_nama, 'Lainnya'),
+      COALESCE(inst.instansi, i.instansi_pengampu_nama, 'Perangkat Daerah Lainnya')
+    ORDER BY t.urutan ASC, t.nomor_tatanan ASC, singkatan_opd ASC
+  `, params);
+
+  return {
+    per_tatanan: tatananRows.map(formatMetricRow),
+    per_opd: opdRows.map(formatMetricRow),
+    tatanan_x_opd: matrixRows.map(formatMetricRow)
+  };
+}
 
 module.exports = kksController;

@@ -1,5 +1,5 @@
 import { API_URL } from '../../../services/api';
-import { KksPeriode, KksStats, KksTatanan, KksIndikator, KksLeaderboardOpd } from '../types';
+import { KksPeriode, KksStats, KksTatanan, KksIndikator, KksLeaderboardOpd, KksOpdProfileData, KksLaporanKeterisianData } from '../types';
 
 const getAuthHeaders = (isFormData = false): HeadersInit => {
   const token = sessionStorage.getItem('token') || localStorage.getItem('token');
@@ -231,6 +231,100 @@ export const kksApi = {
   // 16. Hapus Tatanan (Superadmin)
   deleteTatanan: async (id: number): Promise<{ success: boolean; message: string }> => {
     const res = await fetch(`${API_URL}/kks/master/tatanan/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 17. Profil Dinas User yang Login
+  getOpdProfile: async (tahun = 2026, instansiId?: number | null): Promise<{ success: boolean; message?: string; data?: KksOpdProfileData }> => {
+    const query = new URLSearchParams({ tahun: String(tahun) });
+    if (instansiId) query.append('instansi_id', String(instansiId));
+    const res = await fetch(`${API_URL}/kks/opd-profile?${query.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 18. Laporan Keterisian (Semua / Per Tatanan / Per Dinas)
+  getLaporanKeterisian: async (params: { tahun?: number; tatanan_id?: number | null; instansi_id?: number | null }): Promise<{ success: boolean; message?: string; data?: KksLaporanKeterisianData }> => {
+    const query = new URLSearchParams({ tahun: String(params.tahun || 2026) });
+    if (params.tatanan_id) query.append('tatanan_id', String(params.tatanan_id));
+    if (params.instansi_id) query.append('instansi_id', String(params.instansi_id));
+    const res = await fetch(`${API_URL}/kks/laporan/keterisian?${query.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 19. Download Excel Laporan Keterisian (.xlsx)
+  downloadLaporanKeterisian: async (params: { tahun?: number; mode?: 'all' | 'tatanan' | 'opd'; tatanan_id?: number | null; instansi_id?: number | null }): Promise<void> => {
+    const tahun = params.tahun || 2026;
+    const mode = params.mode || 'all';
+    const query = new URLSearchParams({ tahun: String(tahun), mode });
+    if (params.tatanan_id) query.append('tatanan_id', String(params.tatanan_id));
+    if (params.instansi_id) query.append('instansi_id', String(params.instansi_id));
+
+    const res = await fetch(`${API_URL}/kks/laporan/keterisian/export?${query.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error('Gagal mengunduh file Excel');
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const labelTahun = tahun === 2026 ? 2027 : tahun;
+    a.download = `Laporan_Keterisian_KKS_${labelTahun}_${mode}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  // 20. Kelola PIC KKS
+  getOpdPicList: async (instansiId?: number | null): Promise<{ success: boolean; message?: string; data?: { instansi_id: number; pics: any[]; candidates: any[] } }> => {
+    const query = new URLSearchParams();
+    if (instansiId) query.append('instansi_id', String(instansiId));
+    const res = await fetch(`${API_URL}/kks/pic/list?${query.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  addOpdPic: async (payload: {
+    instansi_id?: number;
+    profil_pegawai_id?: number;
+    peran: string;
+    create_new_user?: boolean;
+    nama_lengkap?: string;
+    nip?: string;
+    email?: string;
+    no_hp?: string;
+    username?: string;
+    password?: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const res = await fetch(`${API_URL}/kks/pic`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  updateOpdPic: async (penugasanId: number, peran: string): Promise<{ success: boolean; message: string }> => {
+    const res = await fetch(`${API_URL}/kks/pic/${penugasanId}`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ peran }),
+    });
+    return res.json();
+  },
+
+  deleteOpdPic: async (penugasanId: number): Promise<{ success: boolean; message: string }> => {
+    const res = await fetch(`${API_URL}/kks/pic/${penugasanId}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });

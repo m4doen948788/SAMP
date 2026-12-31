@@ -430,9 +430,47 @@ async function ensureKksTables() {
         }
       }
 
-      // 7. Sinkronisasi urutan 11 indikator Tatanan 7 (Perkantoran dan Perindustrian Sehat)
-      const tat7Id = tatByNomor.get(7);
-      if (tat7Id) {
+      // 6b. Perbaikan urutan Tatanan 5, 6, 7 & penyeragaman penamaan tatanan sesuai SIPANTAS
+      await pool.query(`
+        UPDATE kks_tatanan
+        SET nomor_tatanan = 5, kode_tatanan = 'TATANAN_5', nama_tatanan = 'Tatanan 5: Perkantoran Perindustrian', urutan = 6
+        WHERE tahun = 2026 AND LOWER(nama_tatanan) LIKE '%perkantoran%'
+      `);
+      await pool.query(`
+        UPDATE kks_tatanan
+        SET nomor_tatanan = 6, kode_tatanan = 'TATANAN_6', nama_tatanan = 'Tatanan 6: Pariwisata', urutan = 7
+        WHERE tahun = 2026 AND LOWER(nama_tatanan) LIKE '%pariwisata%'
+      `);
+      await pool.query(`
+        UPDATE kks_tatanan
+        SET nomor_tatanan = 7, kode_tatanan = 'TATANAN_7', nama_tatanan = 'Tatanan 7: Lalu Lintas', urutan = 8
+        WHERE tahun = 2026 AND (LOWER(nama_tatanan) LIKE '%transportasi%' OR LOWER(nama_tatanan) LIKE '%lalu lintas%')
+      `);
+
+      const sipantasNames = [
+        [1, 'Tatanan 1: Sehat Mandiri'],
+        [2, 'Tatanan 2: Perkim'],
+        [3, 'Tatanan 3: Pendidikan'],
+        [4, 'Tatanan 4: Pasar'],
+        [5, 'Tatanan 5: Perkantoran Perindustrian'],
+        [6, 'Tatanan 6: Pariwisata'],
+        [7, 'Tatanan 7: Lalu Lintas'],
+        [8, 'Tatanan 8: Perlindungan Sosial'],
+        [9, 'Tatanan 9: Penanggulangan Bencana']
+      ];
+      for (const [nomorTat, namaBaru] of sipantasNames) {
+        await pool.query(
+          'UPDATE kks_tatanan SET nama_tatanan = ? WHERE tahun = 2026 AND nomor_tatanan = ? AND nama_tatanan != ?',
+          [namaBaru, nomorTat, namaBaru]
+        );
+      }
+
+      const [updatedTatRows] = await pool.query('SELECT id, nomor_tatanan FROM kks_tatanan WHERE tahun = 2026');
+      const updatedTatByNomor = new Map(updatedTatRows.map(t => [Number(t.nomor_tatanan), t.id]));
+
+      // 7. Sinkronisasi urutan 11 indikator Tatanan 5 (Perkantoran dan Perindustrian Sehat)
+      const tat5Id = updatedTatByNomor.get(5);
+      if (tat5Id) {
         const tat7OrderedNames = [
           'Persentase industri kecil dan menengah (IKM) memenuhi kewajiban perizinan berusaha',
           'Persentase tempat kerja/ perusahaan yang menerapkan Kawasan Tanpa Rokok (KTR)',
@@ -454,18 +492,18 @@ async function ensureKksTables() {
           if (matchIdx !== -1) {
             const targetNo = String(matchIdx + 1);
             const targetUrutan = matchIdx + 1;
-            if (ind.tatanan_id !== tat7Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
+            if (ind.tatanan_id !== tat5Id || ind.nomor_indikator !== targetNo || Number(ind.urutan) !== targetUrutan) {
               await pool.query(
                 'UPDATE kks_indikator SET tatanan_id = ?, nomor_indikator = ?, urutan = ? WHERE id = ?',
-                [tat7Id, targetNo, targetUrutan, ind.id]
+                [tat5Id, targetNo, targetUrutan, ind.id]
               );
             }
           }
         }
       }
 
-      // 8. Sinkronisasi urutan 12 indikator Pariwisata Sehat (saat ini Tatanan 5 di DB)
-      const tatPariwisataId = tatByNomor.get(5);
+      // 8. Sinkronisasi urutan 12 indikator Tatanan 6 (Pariwisata Sehat)
+      const tatPariwisataId = updatedTatByNomor.get(6);
       if (tatPariwisataId) {
         const pariwisataOrderedNames = [
           'Keberadaan regulasi daerah tentang Pariwisata Sehat',
@@ -499,8 +537,8 @@ async function ensureKksTables() {
         }
       }
 
-      // 9. Sinkronisasi urutan 11 indikator Transportasi & Lalu Lintas (saat ini Tatanan 6 di DB)
-      const tatTransId = tatByNomor.get(6);
+      // 9. Sinkronisasi urutan 11 indikator Tatanan 7 (Transportasi & Lalu Lintas)
+      const tatTransId = updatedTatByNomor.get(7);
       if (tatTransId) {
         const transOrderedNames = [
           'Adanya regulasi terkait penyediaan layanan transportasi jalan',
@@ -580,6 +618,23 @@ async function ensureKksTables() {
     } catch (syncErr) {
       console.warn('⚠️ [KKS Auto-Migration] Info sinkronisasi Tatanan 1:', syncErr.message);
     }
+
+    // 12. Tabel umum penugasan pegawai lintas program tematik (KKS, Stunting, Kemiskinan, dll.)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS pegawai_penugasan_tematik (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        profil_pegawai_id INT NOT NULL,
+        instansi_id INT NOT NULL,
+        kode_program VARCHAR(50) NOT NULL DEFAULT 'KKS',
+        peran VARCHAR(50) NOT NULL DEFAULT 'PIC',
+        is_active TINYINT(1) DEFAULT 1,
+        assigned_by INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_penugasan_pegawai_program (profil_pegawai_id, kode_program),
+        INDEX idx_penugasan_instansi_program (instansi_id, kode_program)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
 
     isInitialized = true;
 

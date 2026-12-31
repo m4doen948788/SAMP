@@ -7,8 +7,8 @@ import {
 import { useAuth } from '../../../contexts/AuthContext';
 
 interface Props {
-  activeTab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login';
-  setActiveTab: (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login') => void;
+  activeTab: 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login';
+  setActiveTab: (tab: 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login') => void;
   selectedTahun: number;
   setSelectedTahun: (tahun: number) => void;
   availableYears: number[];
@@ -95,17 +95,33 @@ export const KksLayout: React.FC<Props> = ({
                 <span>Instrumen & Pengisian</span>
               </button>
 
-              <button
-                onClick={() => setActiveTab('leaderboard')}
-                className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
-                  activeTab === 'leaderboard'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
-                }`}
-              >
-                <Building2 className={`w-4 h-4 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
-                <span>Kinerja Upload OPD</span>
-              </button>
+              {isAuthenticated && user && (
+                <button
+                  onClick={() => setActiveTab('opd-profile')}
+                  className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                    activeTab === 'opd-profile'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
+                  }`}
+                >
+                  <UserIcon className={`w-4 h-4 shrink-0 ${activeTab === 'opd-profile' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <span>Profil Dinas</span>
+                </button>
+              )}
+
+              {isAuthenticated && isSuperadmin && (
+                <button
+                  onClick={() => setActiveTab('leaderboard')}
+                  className={`px-3.5 py-2 rounded-xl text-[13px] transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                    activeTab === 'leaderboard'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
+                  }`}
+                >
+                  <Building2 className={`w-4 h-4 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <span>Kinerja Upload OPD</span>
+                </button>
+              )}
 
               {isSuperadmin && (
                 <button
@@ -138,6 +154,7 @@ export const KksLayout: React.FC<Props> = ({
 
                   <button
                     onClick={() => {
+                      localStorage.removeItem('kks_admin_expanded_tatanan');
                       logout();
                       setActiveTab('dashboard');
                     }}
@@ -188,17 +205,32 @@ export const KksLayout: React.FC<Props> = ({
             <ClipboardList className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'workspace' ? 'text-emerald-600' : 'text-slate-400'}`} />
             <span>Instrumen & Pengisian</span>
           </button>
-          <button
-            onClick={() => setActiveTab('leaderboard')}
-            className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
-              activeTab === 'leaderboard'
-                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
-            }`}
-          >
-            <Building2 className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
-            <span>Kinerja Upload OPD</span>
-          </button>
+          {isAuthenticated && user && (
+            <button
+              onClick={() => setActiveTab('opd-profile')}
+              className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                activeTab === 'opd-profile'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
+              }`}
+            >
+              <UserIcon className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'opd-profile' ? 'text-emerald-600' : 'text-slate-400'}`} />
+              <span>Profil Dinas</span>
+            </button>
+          )}
+          {isAuthenticated && isSuperadmin && (
+            <button
+              onClick={() => setActiveTab('leaderboard')}
+              className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                activeTab === 'leaderboard'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-semibold border border-transparent'
+              }`}
+            >
+              <Building2 className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'leaderboard' ? 'text-emerald-600' : 'text-slate-400'}`} />
+              <span>Kinerja Upload OPD</span>
+            </button>
+          )}
           {isSuperadmin && (
             <button
               onClick={() => setActiveTab('admin')}

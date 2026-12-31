@@ -2,34 +2,42 @@ import React, { useState, useEffect, useRef } from 'react';
 import { KksLayout } from './KksLayout';
 import { KksDashboardPage } from './KksDashboardPage';
 import { KksWorkspacePage } from './KksWorkspacePage';
+import { KksOpdProfilePage } from './KksOpdProfilePage';
+import { KksLaporanKeterisianModal } from './KksLaporanKeterisianModal';
 import { KksAdminSettings } from './KksAdminSettings';
 import { KksLoginPage } from './KksLoginPage';
 import { kksApi } from '../services/kksApi';
 import { useAuth } from '../../../contexts/AuthContext';
-import { Building2, CheckCircle2, Eye, X, FileText, Layers } from 'lucide-react';
+import { Building2, CheckCircle2, Eye, X, FileText, Layers, FileSpreadsheet } from 'lucide-react';
 import { KksLeaderboardOpd, KksIndikator } from '../types';
 
 interface Props {
   onExitToSamp?: () => void;
-  initialTab?: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login';
+  initialTab?: 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login';
 }
 
 export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard' }) => {
   const { isAuthenticated, user } = useAuth();
+  const isBapperidaOrAdmin = isAuthenticated && (user?.tipe_user_id === 1 || user?.instansi_id === 2);
 
   // Helper untuk membaca parameter URL atau localStorage agar saat refresh halaman tidak berpindah
-  const getInitialTab = (): 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login' => {
+  const getInitialTab = (): 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login' => {
     if (!isAuthenticated) {
       return 'dashboard';
     }
+    const isValidTab = (t: string | null): t is 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' => {
+      if (t === 'dashboard' || t === 'workspace' || t === 'opd-profile') return true;
+      if ((t === 'leaderboard' || t === 'admin') && (user?.tipe_user_id === 1 || user?.instansi_id === 2)) return true;
+      return false;
+    };
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search);
       const urlTab = p.get('tab');
-      if (urlTab === 'dashboard' || urlTab === 'workspace' || urlTab === 'leaderboard' || urlTab === 'admin') {
+      if (isValidTab(urlTab)) {
         return urlTab;
       }
       const savedTab = localStorage.getItem('kks_active_tab');
-      if (savedTab === 'dashboard' || savedTab === 'workspace' || savedTab === 'leaderboard' || savedTab === 'admin') {
+      if (isValidTab(savedTab)) {
         return savedTab;
       }
     }
@@ -68,7 +76,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
     return null;
   };
 
-  const [activeTab, setActiveTabState] = useState<'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login'>(getInitialTab);
+  const [activeTab, setActiveTabState] = useState<'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login'>(getInitialTab);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const pendingPostLoginRef = useRef<(() => void) | null>(null);
   const [selectedTahun, setSelectedTahunState] = useState<number>(getInitialTahun);
@@ -95,13 +103,13 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
     window.history.replaceState({}, '', url.toString());
   };
 
-  const setActiveTabDirect = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin') => {
+  const setActiveTabDirect = (tab: 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin') => {
     setActiveTabState(tab);
     localStorage.setItem('kks_active_tab', tab);
     updateKksUrl({ tab });
   };
 
-  const setActiveTab = (tab: 'dashboard' | 'workspace' | 'leaderboard' | 'admin' | 'login') => {
+  const setActiveTab = (tab: 'dashboard' | 'workspace' | 'opd-profile' | 'leaderboard' | 'admin' | 'login') => {
     if (!isAuthenticated && tab !== 'dashboard') {
       pendingPostLoginRef.current = tab === 'login' ? null : () => setActiveTabDirect(tab);
       setIsLoginModalOpen(true);
@@ -111,16 +119,25 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
       setActiveTabDirect('dashboard');
       return;
     }
+    if ((tab === 'leaderboard' || tab === 'admin') && !isBapperidaOrAdmin) {
+      setActiveTabDirect('dashboard');
+      return;
+    }
     setActiveTabDirect(tab);
   };
 
   const prevAuthRef = useRef(isAuthenticated);
   useEffect(() => {
-    if (!isAuthenticated && activeTab !== 'dashboard') {
+    if (!isAuthenticated) {
+      localStorage.removeItem('kks_admin_expanded_tatanan');
+      if (activeTab !== 'dashboard') {
+        setActiveTabDirect('dashboard');
+      }
+    } else if (isAuthenticated && (activeTab === 'leaderboard' || activeTab === 'admin') && !isBapperidaOrAdmin) {
       setActiveTabDirect('dashboard');
     }
     prevAuthRef.current = isAuthenticated;
-  }, [isAuthenticated, activeTab]);
+  }, [isAuthenticated, activeTab, isBapperidaOrAdmin]);
 
   const setSelectedTahun = (tahun: number) => {
     setSelectedTahunState(tahun);
@@ -141,6 +158,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
   // Leaderboard data for full view
   const [leaderboardData, setLeaderboardData] = useState<KksLeaderboardOpd[]>([]);
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+  const [isLaporanModalOpen, setIsLaporanModalOpen] = useState(false);
 
   // Modal daftar indikator per OPD (hanya saat login)
   const [selectedOpdModal, setSelectedOpdModal] = useState<KksLeaderboardOpd | null>(null);
@@ -244,11 +262,23 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
           }}
           onGoToLeaderboard={() => {
             if (!isAuthenticated) {
-              pendingPostLoginRef.current = () => setActiveTabDirect('leaderboard');
+              pendingPostLoginRef.current = () => {
+                setActiveTabDirect('leaderboard');
+              };
               setIsLoginModalOpen(true);
               return;
             }
-            setActiveTabDirect('leaderboard');
+            if (isBapperidaOrAdmin) {
+              setActiveTabDirect('leaderboard');
+            }
+          }}
+          onGoToOpdProfile={() => {
+            if (!isAuthenticated) {
+              pendingPostLoginRef.current = () => setActiveTabDirect('opd-profile');
+              setIsLoginModalOpen(true);
+              return;
+            }
+            setActiveTabDirect('opd-profile');
           }}
           onGoToLogin={() => {
             pendingPostLoginRef.current = null;
@@ -265,16 +295,39 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
         />
       )}
 
-      {activeTab === 'leaderboard' && (
+      {activeTab === 'opd-profile' && isAuthenticated && (
+        <KksOpdProfilePage
+          selectedTahun={selectedTahun}
+          setSelectedTahun={setSelectedTahun}
+          availableYears={availableYears}
+          onOpenTatanan={(tatananId) => {
+            handleSelectTatanan(tatananId);
+            setActiveTabDirect('workspace');
+          }}
+        />
+      )}
+
+      {activeTab === 'leaderboard' && isBapperidaOrAdmin && (
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6 animate-in fade-in">
-          <div>
-            <h2 className="text-xl font-black text-slate-800 tracking-tight flex items-center gap-2">
-              <Building2 className="w-6 h-6 text-blue-600" />
-              <span>Peringkat &amp; Kinerja Upload Dokumen Bukti Dukung {leaderboardData.length > 0 ? `${leaderboardData.length} OPD` : 'OPD'}</span>
-            </h2>
-            <p className="text-xs text-slate-500 font-medium mt-1">
-              Data evaluasi kepatuhan kelengkapan bukti fisik penilaian mandiri KKS Tahun {selectedTahun}
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-black text-slate-800 tracking-tight flex items-center gap-2">
+                <Building2 className="w-6 h-6 text-blue-600" />
+                <span>Peringkat &amp; Kinerja Upload Dokumen Bukti Dukung {leaderboardData.length > 0 ? `${leaderboardData.length} OPD` : 'OPD'}</span>
+              </h2>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                Data evaluasi kepatuhan kelengkapan bukti fisik penilaian mandiri KKS Tahun {selectedTahun}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsLaporanModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Laporan Keterisian</span>
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -494,6 +547,12 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
           onRefreshYears={fetchYears}
         />
       )}
+
+      <KksLaporanKeterisianModal
+        isOpen={isLaporanModalOpen}
+        onClose={() => setIsLaporanModalOpen(false)}
+        selectedTahun={selectedTahun}
+      />
 
       {!isAuthenticated && isLoginModalOpen && (
         <KksLoginPage

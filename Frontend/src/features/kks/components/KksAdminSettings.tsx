@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Copy, Settings, Plus, Edit, Check, AlertCircle, 
-  Layers, Building2, Save, Trash2, Calendar, ShieldCheck, Users
+  Layers, Building2, Save, Trash2, Calendar, ShieldCheck, Users,
+  ChevronDown, ChevronRight
 } from 'lucide-react';
 import { kksApi } from '../services/kksApi';
-import { KksPeriode, KksTatanan, KksIndikator } from '../types';
+import { KksPeriode, KksTatanan, KksIndikator, KksOpdPic } from '../types';
 import { api } from '../../../services/api';
 import { CrosscuttingSelect } from './CrosscuttingSelect';
+import { KksPicManagerModal } from './KksPicManagerModal';
 
 interface Props {
   selectedTahun: number;
@@ -25,8 +27,48 @@ export const KksAdminSettings: React.FC<Props> = ({
   const [instansiList, setInstansiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const ADMIN_EXPANDED_KEY = 'kks_admin_expanded_tatanan';
+  const [expandedTatananIds, setExpandedTatananIds] = useState<number[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(ADMIN_EXPANDED_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(Number).filter(n => !isNaN(n)) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleTatananExpand = (tatananId: number) => {
+    setExpandedTatananIds((prev) => {
+      const next = prev.includes(tatananId)
+        ? prev.filter((id) => id !== tatananId)
+        : [...prev, tatananId];
+      try {
+        localStorage.setItem(ADMIN_EXPANDED_KEY, JSON.stringify(next));
+      } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const setAllExpanded = (expand: boolean) => {
+    const next = expand ? tatananList.map((t) => t.id) : [];
+    setExpandedTatananIds(next);
+    try {
+      localStorage.setItem(ADMIN_EXPANDED_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  };
+
   // Admin Tab Switcher
-  const [adminTab, setAdminTab] = useState<'indikator' | 'tatanan'>('indikator');
+  const [adminTab, setAdminTab] = useState<'indikator' | 'tatanan' | 'pic'>('indikator');
+
+  // PIC KKS Management State
+  const [picInstansiId, setPicInstansiId] = useState<number | null>(null);
+  const [picList, setPicList] = useState<KksOpdPic[]>([]);
+  const [loadingPics, setLoadingPics] = useState(false);
+  const [isPicModalOpen, setIsPicModalOpen] = useState(false);
+  const [editingPic, setEditingPic] = useState<KksOpdPic | null>(null);
 
   // Clone Year Form State
   const [tahunAsal, setTahunAsal] = useState<number>(selectedTahun);
@@ -83,6 +125,9 @@ export const KksAdminSettings: React.FC<Props> = ({
         const res = await api.instansiDaerah.getAll();
         if (res.success && res.data) {
           setInstansiList(res.data);
+          if (res.data.length > 0 && !picInstansiId) {
+            setPicInstansiId(res.data[0].id);
+          }
         }
       } catch (err) {
         console.error('Error load master instansi:', err);
@@ -120,13 +165,12 @@ export const KksAdminSettings: React.FC<Props> = ({
     fetchTatanan();
   }, [selectedTahun]);
 
-  // 3. Fetch Indicators
+  // 3. Fetch All Indicators for selectedTahun (untuk accordion per tatanan)
   const loadIndicators = async () => {
     setLoading(true);
     try {
       const res = await kksApi.getIndikatorList({
-        tahun: selectedTahun,
-        tatanan_id: activeTatananId || undefined
+        tahun: selectedTahun
       });
       if (res.success && res.data) {
         setIndicators(res.data);
@@ -140,7 +184,28 @@ export const KksAdminSettings: React.FC<Props> = ({
 
   useEffect(() => {
     loadIndicators();
-  }, [selectedTahun, activeTatananId]);
+  }, [selectedTahun]);
+
+  const loadPicList = async (instId: number | null) => {
+    if (!instId) return;
+    setLoadingPics(true);
+    try {
+      const res = await kksApi.getOpdPicList(instId);
+      if (res.success && res.data) {
+        setPicList(res.data.pics || []);
+      }
+    } catch (err) {
+      console.error('Error loading PIC list:', err);
+    } finally {
+      setLoadingPics(false);
+    }
+  };
+
+  useEffect(() => {
+    if (adminTab === 'pic' && picInstansiId) {
+      loadPicList(picInstansiId);
+    }
+  }, [adminTab, picInstansiId]);
 
   // Lock body scroll when any modal is open to prevent background scrolling (scroll chaining)
   useEffect(() => {
@@ -369,16 +434,16 @@ export const KksAdminSettings: React.FC<Props> = ({
       {/* HEADER */}
       <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-black text-slate-800 tracking-tight flex items-center gap-2">
-            <Settings className="w-5 h-5 text-amber-600" />
+          <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight flex items-center gap-2.5">
+            <Settings className="w-6 h-6 text-amber-600" />
             <span>Pengaturan Master Instrumen KKS Dinamis</span>
           </h2>
-          <p className="text-xs text-slate-500 font-medium">
+          <p className="text-[15px] text-slate-500 font-medium mt-1">
             Kelola instrumen penilaian tahunan, pemetaan OPD pengampu, dan duplikasi master tahun baru
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-200 text-xs font-bold text-amber-800">
+        <div className="flex items-center gap-2 bg-amber-50 px-4 py-2 rounded-xl border border-amber-200 text-[13px] font-bold text-amber-800 shrink-0">
           <ShieldCheck className="w-4 h-4 text-amber-600" />
           <span>Khusus Superadmin / Bapperida</span>
         </div>
@@ -386,27 +451,27 @@ export const KksAdminSettings: React.FC<Props> = ({
 
       {/* 1. KOTAK SALIN INSTRUMEN KE TAHUN BERIKUTNYA (CLONE YEAR) */}
       <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-900/10 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-400/30">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-400/30 shrink-0">
             <Copy className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-base font-black tracking-tight text-white">
+            <h3 className="text-lg font-black tracking-tight text-white">
               Salin Master Instrumen ke Tahun Berikutnya (Clone Year)
             </h3>
-            <p className="text-xs text-slate-300">
-              Duplikasi otomatis seluruh 10 Tatanan, 180+ Indikator, dan skala kriteria ke tahun baru dalam 1 klik.
+            <p className="text-sm text-slate-300 mt-0.5">
+              Duplikasi otomatis seluruh Tatanan, Indikator, dan skala kriteria ke tahun baru dalam 1 klik.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleCloneYear} className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2">
           <div>
-            <label className="block text-[11px] font-bold text-slate-300 mb-1">Tahun Sumber (Asal)</label>
+            <label className="block text-[13px] font-bold text-slate-300 mb-1.5">Tahun Sumber (Asal)</label>
             <select
               value={tahunAsal}
               onChange={(e) => setTahunAsal(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white cursor-pointer focus:outline-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-[15px] font-bold text-white cursor-pointer focus:outline-none"
             >
               {availableYears.map(y => (
                 <option key={y} value={y} className="text-slate-900">Tahun {y}</option>
@@ -415,7 +480,7 @@ export const KksAdminSettings: React.FC<Props> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-slate-300 mb-1">Tahun Baru (Target)</label>
+            <label className="block text-[13px] font-bold text-slate-300 mb-1.5">Tahun Baru (Target)</label>
             <input
               type="number"
               required
@@ -425,18 +490,18 @@ export const KksAdminSettings: React.FC<Props> = ({
                 setTahunTujuan(val);
                 setNamaPeriodeBaru(`Penilaian KKS Tahun ${val}`);
               }}
-              className="w-full px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white focus:outline-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-[15px] font-bold text-white focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-slate-300 mb-1">Nama Periode Baru</label>
+            <label className="block text-[13px] font-bold text-slate-300 mb-1.5">Nama Periode Baru</label>
             <input
               type="text"
               required
               value={namaPeriodeBaru}
               onChange={(e) => setNamaPeriodeBaru(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white focus:outline-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-[15px] font-bold text-white focus:outline-none"
             />
           </div>
 
@@ -444,7 +509,7 @@ export const KksAdminSettings: React.FC<Props> = ({
             <button
               type="submit"
               disabled={isCloning}
-              className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[15px] font-black shadow-md shadow-amber-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               <Copy className="w-4 h-4" />
               <span>{isCloning ? 'Menyalin Data...' : 'Salin Master Sekarang'}</span>
@@ -454,24 +519,24 @@ export const KksAdminSettings: React.FC<Props> = ({
       </div>
 
       {/* 2. SUB-NAV TABS: INDIKATOR vs TATANAN */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 pb-3.5">
         <button
           type="button"
           onClick={() => setAdminTab('indikator')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-xs transition-all ${
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-sm transition-all cursor-pointer ${
             adminTab === 'indikator'
               ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
           <Settings className="w-4 h-4" />
-          <span>Master Indikator & Pengampu OPD</span>
+          <span>Master Indikator &amp; Pengampu OPD</span>
         </button>
 
         <button
           type="button"
           onClick={() => setAdminTab('tatanan')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-xs transition-all ${
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-sm transition-all cursor-pointer ${
             adminTab === 'tatanan'
               ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
@@ -480,148 +545,232 @@ export const KksAdminSettings: React.FC<Props> = ({
           <Layers className="w-4 h-4" />
           <span>Master Struktur Tatanan ({tatananList.length} Tatanan)</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setAdminTab('pic')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-black text-sm transition-all cursor-pointer ${
+            adminTab === 'pic'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Kelola PIC KKS per Dinas</span>
+        </button>
       </div>
 
-      {/* 3A. TAB MASTER INDIKATOR */}
+      {/* 3A. TAB MASTER INDIKATOR (ACCORDION PER TATANAN - DEFAULT COLLAPSE) */}
       {adminTab === 'indikator' && (
-      <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h3 className="text-base font-black text-slate-800">
-              Daftar Indikator Tahun {selectedTahun} & OPD Pengampu
+            <h3 className="text-lg font-black text-slate-800">
+              Daftar Indikator Tahun {selectedTahun} &amp; OPD Pengampu
             </h3>
-            <p className="text-xs text-slate-500">
-              Pilih tatanan dan klik "Edit Pengampu / Indikator" untuk mengubah penugasan dinas.
+            <p className="text-sm text-slate-500 mt-0.5">
+              Klik nama tatanan untuk membuka/menutup daftar indikator. Status buka/tutup tersimpan otomatis hingga Anda keluar.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Tatanan Selector */}
-            <select
-              value={activeTatananId || ''}
-              onChange={(e) => setActiveTatananId(Number(e.target.value))}
-              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-            >
-              {tatananList.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${t.nomor_tatanan}`}: {t.nama_tatanan}
-                </option>
-              ))}
-            </select>
-
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={() => setIsAddingInd(true)}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition-all"
+              type="button"
+              onClick={() => setAllExpanded(true)}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              Buka Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setAllExpanded(false)}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer"
+            >
+              Tutup Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAddingInd(true)}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
               <span>Tambah Indikator</span>
             </button>
           </div>
         </div>
 
-        {/* Tabel Indikator */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-100 text-[11px] font-black uppercase text-slate-400">
-                <th className="py-2.5 px-3 w-16">No</th>
-                <th className="py-2.5 px-3">Nama Indikator</th>
-                <th className="py-2.5 px-3">Dinas Pengampu Utama</th>
-                <th className="py-2.5 px-3">Bukti Dukung</th>
-                <th className="py-2.5 px-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-400 font-bold">
-                    Memuat data...
-                  </td>
-                </tr>
-              ) : indicators.map((ind) => (
-                <tr key={ind.id} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-3 px-3 font-black text-slate-700">
-                    {ind.nomor_indikator}
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="text-[13px] md:text-sm font-black text-slate-900 leading-snug tracking-tight">{ind.nama_indikator}</div>
-                    {ind.definisi_operasional && (
-                      <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{ind.definisi_operasional}</div>
-                    )}
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="space-y-1">
-                      <span className="inline-flex items-center gap-1 font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-full text-[11px]">
-                        <Building2 className="w-3 h-3" />
-                        <span>{ind.instansi_pengampu_nama || 'Belum Diatur'}</span>
-                      </span>
+        {/* Accordion Per Tatanan */}
+        {loading && indicators.length === 0 ? (
+          <div className="py-12 text-center text-base font-bold text-slate-400">
+            Memuat data indikator...
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {tatananList.map((tat) => {
+              const tatIndicators = indicators.filter((ind) => Number(ind.tatanan_id) === Number(tat.id));
+              const isExpanded = expandedTatananIds.includes(tat.id);
 
-                      {getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span 
-                            className="inline-flex items-center gap-1 font-semibold text-[10px] px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200"
-                            title={`Dinas Terkait (Crosscutting): ${getCrosscuttingNames(ind.crosscutting_instansi_ids).join(', ')}`}
-                          >
-                            <Users className="w-3 h-3 text-indigo-600" />
-                            <span>Lintas: {getCrosscuttingNames(ind.crosscutting_instansi_ids).slice(0, 2).join(', ')}{getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 2 ? ` +${getCrosscuttingNames(ind.crosscutting_instansi_ids).length - 2}` : ''}</span>
+              return (
+                <div
+                  key={tat.id}
+                  className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white shadow-2xs"
+                >
+                  {/* Accordion Header */}
+                  <div
+                    onClick={() => toggleTatananExpand(tat.id)}
+                    className={`px-5 py-4 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                      isExpanded ? 'bg-emerald-50/70 border-b border-emerald-200/70' : 'bg-slate-50/70 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                        isExpanded ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                      }`}>
+                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-slate-800 text-white text-xs font-black shrink-0">
+                            {tat.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${tat.nomor_tatanan}`}
                           </span>
+                          <h4 className="text-base font-black text-slate-900 truncate">
+                            {tat.nama_tatanan}
+                          </h4>
                         </div>
-                      )}
+                      </div>
                     </div>
-                  </td>
-                  <td className="py-3 px-3 max-w-xs truncate text-slate-500 text-[11px]">
-                    {ind.bukti_dukung_dibutuhkan || '-'}
-                  </td>
-                  <td className="py-3 px-3 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="px-3 py-1 rounded-full bg-white border border-slate-200 text-[13px] font-bold text-slate-700">
+                        {tatIndicators.length} Indikator
+                      </span>
                       <button
-                        onClick={() => {
-                          setEditingInd(ind);
-                          setEditNomor(ind.nomor_indikator);
-                          setEditNama(ind.nama_indikator);
-                          setEditDO(ind.definisi_operasional || '');
-                          setEditSumberData(ind.sumber_data || '');
-                          setEditBukti(ind.bukti_dukung_dibutuhkan || '');
-                          setEditOpdId(ind.instansi_pengampu_id || null);
-
-                          const crossIds = ind.crosscutting_instansi_ids
-                            ? ind.crosscutting_instansi_ids.split(',').map(s => Number(s.trim())).filter(n => !isNaN(n) && n > 0)
-                            : [];
-                          setEditCrosscuttingIds(crossIds);
-
-                          const standardScores = [100, 75, 50, 25, 0];
-                          const kriteriaMap: { [key: number]: string } = {};
-                          if (ind.kriteria_skala) {
-                            ind.kriteria_skala.forEach(k => {
-                              kriteriaMap[k.skor] = k.kriteria;
-                            });
-                          }
-                          const list = standardScores.map(s => ({
-                            skor: s,
-                            kriteria: kriteriaMap[s] || ''
-                          }));
-                          setEditKriteriaList(list);
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveTatananId(tat.id);
+                          setIsAddingInd(true);
                         }}
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold transition-all inline-flex items-center gap-1 text-[11px]"
-                        title="Ubah Pengampu & Rincian"
+                        title={`Tambah indikator pada ${tat.nama_tatanan}`}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[13px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
                       >
-                        <Edit className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        onClick={() => handleDeleteInd(ind.id)}
-                        className="p-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 font-bold transition-all"
-                        title="Hapus Indikator"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Tambah</span>
                       </button>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+
+                  {/* Accordion Body: Tabel Indikator */}
+                  {isExpanded && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-100 text-[13px] font-black uppercase text-slate-400 bg-slate-50/40">
+                            <th className="py-3 px-4 w-20">No</th>
+                            <th className="py-3 px-4">Nama Indikator</th>
+                            <th className="py-3 px-4 w-64">Dinas Pengampu Utama</th>
+                            <th className="py-3 px-4 w-64">Bukti Dukung</th>
+                            <th className="py-3 px-4 w-36 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-[15px]">
+                          {tatIndicators.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-8 text-center text-slate-400 font-semibold">
+                                Belum ada indikator pada tatanan ini.
+                              </td>
+                            </tr>
+                          ) : tatIndicators.map((ind) => (
+                            <tr key={ind.id} className="hover:bg-slate-50/80 transition-colors">
+                              <td className="py-3.5 px-4 font-black text-slate-700 align-top">
+                                {ind.nomor_indikator}
+                              </td>
+                              <td className="py-3.5 px-4 align-top">
+                                <div className="text-[15px] font-bold text-slate-900 leading-snug">{ind.nama_indikator}</div>
+                                {ind.definisi_operasional && (
+                                  <div className="text-[13px] text-slate-500 line-clamp-1 mt-1">{ind.definisi_operasional}</div>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 align-top">
+                                <div className="space-y-1.5">
+                                  <span className="inline-flex items-center gap-1.5 font-bold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-[13px]">
+                                    <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{ind.instansi_pengampu_nama || 'Belum Diatur'}</span>
+                                  </span>
+
+                                  {getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span 
+                                        className="inline-flex items-center gap-1 font-semibold text-xs px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                        title={`Dinas Terkait (Crosscutting): ${getCrosscuttingNames(ind.crosscutting_instansi_ids).join(', ')}`}
+                                      >
+                                        <Users className="w-3.5 h-3.5 text-indigo-600" />
+                                        <span>Lintas: {getCrosscuttingNames(ind.crosscutting_instansi_ids).slice(0, 2).join(', ')}{getCrosscuttingNames(ind.crosscutting_instansi_ids).length > 2 ? ` +${getCrosscuttingNames(ind.crosscutting_instansi_ids).length - 2}` : ''}</span>
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4 max-w-xs truncate text-slate-600 text-[13px] align-top">
+                                {ind.bukti_dukung_dibutuhkan || '-'}
+                              </td>
+                              <td className="py-3.5 px-4 text-right align-top">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    onClick={() => {
+                                      setEditingInd(ind);
+                                      setEditNomor(ind.nomor_indikator);
+                                      setEditNama(ind.nama_indikator);
+                                      setEditDO(ind.definisi_operasional || '');
+                                      setEditSumberData(ind.sumber_data || '');
+                                      setEditBukti(ind.bukti_dukung_dibutuhkan || '');
+                                      setEditOpdId(ind.instansi_pengampu_id || null);
+
+                                      const crossIds = ind.crosscutting_instansi_ids
+                                        ? ind.crosscutting_instansi_ids.split(',').map(s => Number(s.trim())).filter(n => !isNaN(n) && n > 0)
+                                        : [];
+                                      setEditCrosscuttingIds(crossIds);
+
+                                      const standardScores = [100, 75, 50, 25, 0];
+                                      const kriteriaMap: { [key: number]: string } = {};
+                                      if (ind.kriteria_skala) {
+                                        ind.kriteria_skala.forEach(k => {
+                                          kriteriaMap[k.skor] = k.kriteria;
+                                        });
+                                      }
+                                      const list = standardScores.map(s => ({
+                                        skor: s,
+                                        kriteria: kriteriaMap[s] || ''
+                                      }));
+                                      setEditKriteriaList(list);
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold transition-all inline-flex items-center gap-1.5 text-[13px] cursor-pointer"
+                                    title="Ubah Pengampu & Rincian"
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteInd(ind.id)}
+                                    className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 font-bold transition-all cursor-pointer"
+                                    title="Hapus Indikator"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
       )}
 
@@ -630,10 +779,10 @@ export const KksAdminSettings: React.FC<Props> = ({
         <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-black text-slate-800">
+              <h3 className="text-lg font-black text-slate-800">
                 Struktur Tatanan KKS Tahun {selectedTahun}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-sm text-slate-500 mt-0.5">
                 Daftar tatanan evaluasi. Anda dapat mengubah penamaan, nomor urut, bobot, atau menambah tatanan baru jika terjadi perubahan regulasi pusat.
               </p>
             </div>
@@ -645,44 +794,44 @@ export const KksAdminSettings: React.FC<Props> = ({
                 setNewTatananBobot(0);
                 setIsAddingTatanan(true);
               }}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition-all self-start sm:self-auto"
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center gap-1.5 transition-all self-start sm:self-auto cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
               <span>Tambah Tatanan Baru</span>
             </button>
           </div>
 
           {/* Tabel Tatanan */}
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-100 text-[11px] font-black uppercase text-slate-400">
-                  <th className="py-2.5 px-3 w-32">Nomor</th>
-                  <th className="py-2.5 px-3">Kode Tatanan</th>
-                  <th className="py-2.5 px-3">Nama Tatanan</th>
-                  <th className="py-2.5 px-3 w-28">Bobot (%)</th>
-                  <th className="py-2.5 px-3 text-right">Aksi</th>
+                <tr className="border-b border-slate-100 text-[13px] font-black uppercase text-slate-400">
+                  <th className="py-3 px-4 w-40">Nomor</th>
+                  <th className="py-3 px-4 w-36">Kode Tatanan</th>
+                  <th className="py-3 px-4">Nama Tatanan</th>
+                  <th className="py-3 px-4 w-28">Bobot (%)</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-[15px]">
                 {tatananList.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-3 font-black text-slate-800">
+                    <td className="py-3.5 px-4 font-black text-slate-800">
                       {t.nomor_tatanan === 0 ? '0 (Kelembagaan)' : `Tatanan ${t.nomor_tatanan}`}
                     </td>
-                    <td className="py-3 px-3 font-mono text-[11px] text-slate-500">
+                    <td className="py-3.5 px-4 font-mono text-[13px] text-slate-500">
                       {t.kode_tatanan}
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{t.nama_tatanan}</div>
                       {t.deskripsi && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">{t.deskripsi}</div>
+                        <div className="text-[13px] text-slate-400 mt-0.5">{t.deskripsi}</div>
                       )}
                     </td>
-                    <td className="py-3 px-3 font-bold text-slate-700">
+                    <td className="py-3.5 px-4 font-bold text-slate-700">
                       {t.bobot ? `${t.bobot}%` : '0%'}
                     </td>
-                    <td className="py-3 px-3 text-right">
+                    <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           onClick={() => {
@@ -691,7 +840,7 @@ export const KksAdminSettings: React.FC<Props> = ({
                             setEditTatananNama(t.nama_tatanan);
                             setEditTatananBobot(Number(t.bobot) || 0);
                           }}
-                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold transition-all inline-flex items-center gap-1 text-[11px]"
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold transition-all inline-flex items-center gap-1.5 text-[13px] cursor-pointer"
                           title="Ubah Rincian Tatanan"
                         >
                           <Edit className="w-3.5 h-3.5" />
@@ -699,10 +848,10 @@ export const KksAdminSettings: React.FC<Props> = ({
                         </button>
                         <button
                           onClick={() => handleDeleteTatanan(t.id)}
-                          className="p-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 font-bold transition-all"
+                          className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 font-bold transition-all cursor-pointer"
                           title="Hapus Tatanan"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
@@ -712,6 +861,161 @@ export const KksAdminSettings: React.FC<Props> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {/* 3C. TAB KELOLA PIC KKS PER DINAS */}
+      {adminTab === 'pic' && (
+        <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-black text-slate-800">
+                Kelola PIC KKS per Perangkat Daerah (OPD)
+              </h3>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Tunjuk pegawai SAMP sebagai PIC/Koordinator KKS atau daftarkan pegawai baru sekaligus. Menghapus PIC di sini tidak menghapus akun SAMP-nya.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={picInstansiId || ''}
+                onChange={(e) => setPicInstansiId(e.target.value ? Number(e.target.value) : null)}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800 focus:outline-none focus:border-emerald-500 cursor-pointer max-w-xs"
+              >
+                {instansiList.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.singkatan ? `${inst.singkatan} - ${inst.instansi}` : inst.instansi}
+                  </option>
+                ))}
+              </select>
+
+              {picInstansiId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPic(null);
+                    setIsPicModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah PIC KKS</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 text-[13px] font-black uppercase text-slate-400">
+                  <th className="py-3 px-4 w-14">No</th>
+                  <th className="py-3 px-4">Nama Pegawai</th>
+                  <th className="py-3 px-4">Username SAMP</th>
+                  <th className="py-3 px-4">Jabatan / Bidang</th>
+                  <th className="py-3 px-4 text-center">Peran KKS</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-[15px]">
+                {loadingPics ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-slate-400 font-bold">
+                      Memuat daftar PIC KKS...
+                    </td>
+                  </tr>
+                ) : picList.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-slate-400 font-semibold">
+                      Belum ada PIC KKS yang ditugaskan untuk dinas ini.
+                    </td>
+                  </tr>
+                ) : (
+                  picList.map((pic, idx) => (
+                    <tr key={pic.penugasan_id || pic.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3.5 px-4 font-bold text-slate-400">{idx + 1}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-bold text-slate-900">{pic.nama_lengkap}</div>
+                        {(pic.no_hp || pic.email) && (
+                          <div className="text-[13px] text-slate-500">
+                            {[pic.no_hp, pic.email].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {pic.username ? (
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[13px] font-bold">
+                            @{pic.username}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 text-sm">-</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-sm text-slate-600">
+                        {[pic.jabatan_nama, pic.bidang_singkatan || pic.bidang_nama].filter(Boolean).join(' • ') || '-'}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-[13px] font-bold">
+                          {pic.peran || 'PIC'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPic(pic);
+                              setIsPicModalOpen(true);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 font-bold text-[13px] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!pic.penugasan_id) return;
+                              if (!window.confirm(`Hapus ${pic.nama_lengkap} dari daftar PIC KKS? (Akun SAMP tetap aktif)`)) return;
+                              const res = await kksApi.deleteOpdPic(pic.penugasan_id);
+                              if (res.success) {
+                                showToast('success', res.message);
+                                loadPicList(picInstansiId);
+                              } else {
+                                showToast('error', res.message || 'Gagal menghapus PIC KKS');
+                              }
+                            }}
+                            className="p-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                            title="Hapus dari PIC KKS"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {picInstansiId && (
+        <KksPicManagerModal
+          isOpen={isPicModalOpen}
+          onClose={() => {
+            setIsPicModalOpen(false);
+            setEditingPic(null);
+          }}
+          instansiId={picInstansiId}
+          instansiNama={instansiList.find(i => i.id === picInstansiId)?.instansi}
+          editingPic={editingPic}
+          onSaved={(msg) => {
+            showToast('success', msg);
+            loadPicList(picInstansiId);
+          }}
+        />
       )}
 
       {/* MODAL EDIT INDIKATOR & PENGAMPU OPD */}

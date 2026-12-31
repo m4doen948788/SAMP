@@ -16,6 +16,7 @@ interface Props {
   availableYears?: number[];
   onOpenTatanan: (tatananId: number) => void;
   onGoToLeaderboard: () => void;
+  onGoToOpdProfile?: () => void;
   onGoToLogin: () => void;
 }
 
@@ -25,9 +26,9 @@ const TATANAN_ICONS: Record<number, React.ReactNode> = {
   2: <Home className="w-5 h-5" />,
   3: <GraduationCap className="w-5 h-5" />,
   4: <Store className="w-5 h-5" />,
-  5: <Palmtree className="w-5 h-5" />,
-  6: <Bus className="w-5 h-5" />,
-  7: <Briefcase className="w-5 h-5" />,
+  5: <Briefcase className="w-5 h-5" />,
+  6: <Palmtree className="w-5 h-5" />,
+  7: <Bus className="w-5 h-5" />,
   8: <ShieldCheck className="w-5 h-5" />,
   9: <AlertTriangle className="w-5 h-5" />,
 };
@@ -38,9 +39,11 @@ export const KksDashboardPage: React.FC<Props> = ({
   availableYears = [2026],
   onOpenTatanan,
   onGoToLeaderboard,
+  onGoToOpdProfile,
   onGoToLogin
 }) => {
   const { user, isAuthenticated } = useAuth();
+  const isBapperida = isAuthenticated && (user?.tipe_user_id === 1 || user?.instansi_id === 2);
   const [loading, setLoading] = useState(true);
   const [periode, setPeriode] = useState<KksPeriode | null>(null);
   const [stats, setStats] = useState<KksStats | null>(null);
@@ -127,12 +130,23 @@ export const KksDashboardPage: React.FC<Props> = ({
                 </button>
               )}
 
-              <button
-                onClick={onGoToLeaderboard}
-                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 transition-all cursor-pointer"
-              >
-                Lihat Ranking Upload OPD
-              </button>
+              {isBapperida ? (
+                <button
+                  onClick={onGoToLeaderboard}
+                  className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 transition-all cursor-pointer"
+                >
+                  Lihat Ranking Upload OPD
+                </button>
+              ) : (
+                isAuthenticated && onGoToOpdProfile && (
+                  <button
+                    onClick={onGoToOpdProfile}
+                    className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 transition-all cursor-pointer"
+                  >
+                    Profil Dinas Saya
+                  </button>
+                )
+              )}
             </div>
           </div>
 
@@ -259,13 +273,15 @@ export const KksDashboardPage: React.FC<Props> = ({
             </p>
           </div>
 
-          <button
-            onClick={onGoToLeaderboard}
-            className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[13px] font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto"
-          >
-            <span>Tabel Lengkap</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
+          {isBapperida && (
+            <button
+              onClick={onGoToLeaderboard}
+              className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[13px] font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+            >
+              <span>Tabel Lengkap</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">

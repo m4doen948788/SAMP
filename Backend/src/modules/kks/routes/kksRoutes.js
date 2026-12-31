@@ -12,6 +12,13 @@ router.get('/indikator', kksController.getIndikatorList);
 router.get('/sync-master', kksController.syncMasterData);
 
 // Protected endpoints (membutuhkan sesi login token)
+router.get('/opd-profile', verifyToken, kksController.getOpdProfile);
+router.get('/pic/list', verifyToken, kksController.getOpdPicList);
+router.post('/pic', verifyToken, kksController.addOpdPic);
+router.put('/pic/:id', verifyToken, kksController.updateOpdPic);
+router.delete('/pic/:id', verifyToken, kksController.deleteOpdPic);
+router.get('/laporan/keterisian', verifyToken, kksController.getLaporanKeterisian);
+router.get('/laporan/keterisian/export', verifyToken, kksController.exportLaporanKeterisian);
 router.post('/penilaian/save', verifyToken, kksController.savePenilaian);
 router.post('/bukti-dukung/upload', verifyToken, kksController.uploadBuktiDukung);
 router.get('/perpustakaan', verifyToken, kksController.getPustakaKks);

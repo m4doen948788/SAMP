@@ -129,3 +129,105 @@ export interface KksLeaderboardOpd {
   persentase_upload: number;
   avg_skor: number;
 }
+
+export interface KksOpdPic {
+  penugasan_id?: number;
+  id: number;
+  instansi_id?: number;
+  peran?: string;
+  kode_program?: string;
+  nama_lengkap: string;
+  nip?: string | null;
+  email?: string | null;
+  no_hp?: string | null;
+  jabatan_nama?: string | null;
+  bidang_nama?: string | null;
+  bidang_singkatan?: string | null;
+  username?: string | null;
+  tipe_user_id?: number | null;
+}
+
+export interface KksOpdProfileIndikator {
+  id: number;
+  tahun: number;
+  tatanan_id: number;
+  nomor_tatanan: number;
+  nama_tatanan: string;
+  nomor_indikator: string;
+  nama_indikator: string;
+  instansi_pengampu_id?: number | null;
+  crosscutting_instansi_ids?: string | null;
+  is_pengampu_utama: number;
+  penilaian_id?: number | null;
+  skor_provinsi?: number | null;
+  skor_nasional?: number | null;
+  skor_mandiri?: number | null;
+  catatan?: string | null;
+  total_bukti: number;
+  total_bukti_2025: number;
+  total_bukti_2026: number;
+}
+
+export interface KksOpdProfileData {
+  instansi: {
+    id: number;
+    nama: string;
+    singkatan: string;
+  };
+  tahun: number;
+  can_manage_pic?: boolean;
+  pics: KksOpdPic[];
+  summary: {
+    total_indikator: number;
+    total_pengampu_utama: number;
+    total_crosscutting: number;
+    total_terisi_berkas: number;
+    persentase_keterisian: number;
+    total_bukti: number;
+    total_bukti_2025: number;
+    total_bukti_2026: number;
+    avg_skor: number;
+  };
+  indikator: KksOpdProfileIndikator[];
+}
+
+export interface KksLaporanTatananRow {
+  tatanan_id: number;
+  nomor_tatanan: number;
+  nama_tatanan: string;
+  urutan: number;
+  total_indikator: number;
+  total_diisi: number;
+  total_bukti: number;
+  total_bukti_2025: number;
+  total_bukti_2026: number;
+  persentase_upload: number;
+  avg_skor: number;
+}
+
+export interface KksLaporanOpdRow {
+  instansi_id: number;
+  singkatan_opd: string;
+  nama_opd: string;
+  total_indikator: number;
+  total_diisi: number;
+  total_bukti: number;
+  total_bukti_2025: number;
+  total_bukti_2026: number;
+  persentase_upload: number;
+  avg_skor: number;
+}
+
+export interface KksLaporanMatrixRow extends KksLaporanTatananRow {
+  instansi_id: number;
+  singkatan_opd: string;
+  nama_opd: string;
+}
+
+export interface KksLaporanKeterisianData {
+  tahun: number;
+  scoped_instansi_id: number | null;
+  per_tatanan: KksLaporanTatananRow[];
+  per_opd: KksLaporanOpdRow[];
+  tatanan_x_opd: KksLaporanMatrixRow[];
+}
