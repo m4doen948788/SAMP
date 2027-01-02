@@ -82,6 +82,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
   const [selectedTahun, setSelectedTahunState] = useState<number>(getInitialTahun);
   const [availableYears, setAvailableYears] = useState<number[]>([2026]);
   const [selectedTatananForWorkspace, setSelectedTatananForWorkspace] = useState<number | null>(getInitialTatanan);
+  const [focusIndikatorId, setFocusIndikatorId] = useState<number | null>(null);
 
   // Sync perubahan tab, tahun, dan tatanan ke localStorage dan URL address bar
   const updateKksUrl = (newParams: { tab?: string; tahun?: number; tatanan?: number | string | null }) => {
@@ -130,6 +131,7 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
   useEffect(() => {
     if (!isAuthenticated) {
       localStorage.removeItem('kks_admin_expanded_tatanan');
+      localStorage.removeItem('kks_opd_profile_expanded_tatanan');
       if (activeTab !== 'dashboard') {
         setActiveTabDirect('dashboard');
       }
@@ -291,6 +293,8 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
         <KksWorkspacePage
           selectedTahun={selectedTahun}
           initialTatananId={selectedTatananForWorkspace}
+          focusIndikatorId={focusIndikatorId}
+          onFocusIndikatorHandled={() => setFocusIndikatorId(null)}
           onTatananChange={handleSelectTatanan}
         />
       )}
@@ -300,8 +304,9 @@ export const KksApp: React.FC<Props> = ({ onExitToSamp, initialTab = 'dashboard'
           selectedTahun={selectedTahun}
           setSelectedTahun={setSelectedTahun}
           availableYears={availableYears}
-          onOpenTatanan={(tatananId) => {
+          onOpenTatanan={(tatananId, indikatorId) => {
             handleSelectTatanan(tatananId);
+            setFocusIndikatorId(indikatorId || null);
             setActiveTabDirect('workspace');
           }}
         />

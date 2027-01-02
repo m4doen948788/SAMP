@@ -155,6 +155,7 @@ export const KksLayout: React.FC<Props> = ({
                   <button
                     onClick={() => {
                       localStorage.removeItem('kks_admin_expanded_tatanan');
+                      localStorage.removeItem('kks_opd_profile_expanded_tatanan');
                       logout();
                       setActiveTab('dashboard');
                     }}

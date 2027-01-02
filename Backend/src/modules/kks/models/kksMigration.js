@@ -636,6 +636,46 @@ async function ensureKksTables() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    // 13. Tabel catatan indikator KKS terpisah antara Bapperida dan Dinas (dengan info penulis)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS kks_catatan_indikator (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tahun INT NOT NULL,
+        indikator_id INT NOT NULL,
+        user_id INT NOT NULL,
+        instansi_id INT NULL,
+        penulis_nama VARCHAR(255) NOT NULL,
+        penulis_instansi VARCHAR(255) NULL,
+        is_bapperida TINYINT(1) NOT NULL DEFAULT 0,
+        catatan TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_kks_catatan_ind (tahun, indikator_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // Migrasi satu kali catatan lama dari kks_penilaian_mandiri jika kks_catatan_indikator masih kosong
+    const [existingCatatanCount] = await pool.query('SELECT COUNT(*) AS cnt FROM kks_catatan_indikator');
+    if (Number(existingCatatanCount[0]?.cnt || 0) === 0) {
+      await pool.query(`
+        INSERT INTO kks_catatan_indikator (tahun, indikator_id, user_id, instansi_id, penulis_nama, penulis_instansi, is_bapperida, catatan)
+        SELECT
+          pm.tahun,
+          pm.indikator_id,
+          COALESCE(pm.user_id_pengisi, 0),
+          COALESCE(pp.instansi_id, pm.instansi_id),
+          COALESCE(NULLIF(TRIM(pp.nama_lengkap), ''), u.username, 'User Dinas'),
+          COALESCE(inst.singkatan, inst.instansi, 'OPD'),
+          CASE WHEN pp.tipe_user_id = 1 OR COALESCE(pp.instansi_id, pm.instansi_id) = 2 THEN 1 ELSE 0 END,
+          TRIM(COALESCE(NULLIF(pm.catatan, ''), pm.catatan_opd))
+        FROM kks_penilaian_mandiri pm
+        LEFT JOIN users u ON u.id = pm.user_id_pengisi
+        LEFT JOIN profil_pegawai pp ON pp.id = u.profil_pegawai_id
+        LEFT JOIN master_instansi_daerah inst ON inst.id = COALESCE(pp.instansi_id, pm.instansi_id)
+        WHERE TRIM(COALESCE(NULLIF(pm.catatan, ''), pm.catatan_opd, '')) != ''
+      `);
+    }
+
     isInitialized = true;
 
     return true;

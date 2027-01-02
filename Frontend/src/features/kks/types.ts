@@ -77,6 +77,20 @@ export interface KksPustakaItem {
   tematik_names?: string;
 }
 
+export interface KksCatatanItem {
+  id: number;
+  tahun: number;
+  indikator_id: number;
+  user_id: number;
+  instansi_id?: number | null;
+  penulis_nama: string;
+  penulis_instansi?: string | null;
+  is_bapperida: number;
+  catatan: string;
+  created_at: string;
+  updated_at?: string;
+}
+
 export interface KksIndikator {
   id: number;
   tahun: number;
@@ -112,6 +126,7 @@ export interface KksIndikator {
   // List sub-data
   kriteria_skala: KksKriteria[];
   bukti_dukung_list: KksBuktiDukung[];
+  catatan_list?: KksCatatanItem[];
 }
 
 export interface KksLeaderboardOpd {

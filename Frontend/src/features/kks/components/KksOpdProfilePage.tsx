@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2, Users, ClipboardList, FileText, CheckCircle2,
   Calendar, Search, ArrowRight, Phone, Mail,
-  Layers, Award, PieChart, FileSpreadsheet, Plus, Pencil, Trash2, ChevronDown
+  Layers, Award, PieChart, FileSpreadsheet, Plus, Pencil, Trash2, ChevronDown, ChevronRight
 } from 'lucide-react';
 import { kksApi } from '../services/kksApi';
 import { KksOpdProfileData, KksOpdPic } from '../types';
@@ -14,7 +14,7 @@ interface Props {
   selectedTahun: number;
   setSelectedTahun: (tahun: number) => void;
   availableYears: number[];
-  onOpenTatanan: (tatananId: number) => void;
+  onOpenTatanan: (tatananId: number, indikatorId?: number) => void;
 }
 
 export const KksOpdProfilePage: React.FC<Props> = ({
@@ -59,6 +59,31 @@ export const KksOpdProfilePage: React.FC<Props> = ({
   const [isLaporanOpen, setIsLaporanOpen] = useState(false);
   const [isPicModalOpen, setIsPicModalOpen] = useState(false);
   const [editingPic, setEditingPic] = useState<KksOpdPic | null>(null);
+
+  const OPD_EXPANDED_KEY = 'kks_opd_profile_expanded_tatanan';
+  const [expandedTatananIds, setExpandedTatananIds] = useState<number[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(OPD_EXPANDED_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(Number).filter((n) => !isNaN(n)) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleTatananExpand = (tatananId: number) => {
+    setExpandedTatananIds((prev) => {
+      const next = prev.includes(tatananId)
+        ? prev.filter((id) => id !== tatananId)
+        : [...prev, tatananId];
+      try {
+        localStorage.setItem(OPD_EXPANDED_KEY, JSON.stringify(next));
+      } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!isBapperidaOrAdmin) return;
@@ -138,6 +163,29 @@ export const KksOpdProfilePage: React.FC<Props> = ({
     }
     return Array.from(map.values()).sort((a, b) => a.nomor - b.nomor);
   }, [profile]);
+
+  const tatananGroups = useMemo(() => {
+    const map = new Map<number, { tatananId: number; nomor: number; nama: string; items: typeof filteredIndikator }>();
+    for (const ind of filteredIndikator) {
+      const existing = map.get(ind.tatanan_id) || {
+        tatananId: ind.tatanan_id,
+        nomor: ind.nomor_tatanan,
+        nama: ind.nama_tatanan,
+        items: []
+      };
+      existing.items.push(ind);
+      map.set(ind.tatanan_id, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.nomor - b.nomor);
+  }, [filteredIndikator]);
+
+  const setAllExpanded = (expand: boolean) => {
+    const next = expand ? tatananGroups.map((g) => g.tatananId) : [];
+    setExpandedTatananIds(next);
+    try {
+      localStorage.setItem(OPD_EXPANDED_KEY, JSON.stringify(next));
+    } catch { /* ignore */ }
+  };
 
   const periodeLabel = (yr: number) => `Penilaian ${yr === 2026 ? 2027 : yr}`;
 
@@ -589,89 +637,147 @@ export const KksOpdProfilePage: React.FC<Props> = ({
               <option value="filled">Sudah Ada Berkas</option>
               <option value="empty">Belum Ada Berkas</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setAllExpanded(true)}
+              className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer"
+            >
+              Buka Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setAllExpanded(false)}
+              className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer"
+            >
+              Tutup Semua
+            </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-[13px] font-black uppercase text-slate-400">
-                <th className="py-3.5 px-3 w-20">No.</th>
-                <th className="py-3.5 px-3 w-56">Tatanan</th>
-                <th className="py-3.5 px-3">Indikator</th>
-                <th className="py-3.5 px-3 w-40 text-center">Peran</th>
-                <th className="py-3.5 px-3 w-48 text-center">Berkas Terunggah</th>
-                <th className="py-3.5 px-3 w-24 text-center">Skor</th>
-                <th className="py-3.5 px-3 w-36 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-[15px]">
-              {filteredIndikator.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400 font-semibold">
-                    Tidak ada indikator yang cocok dengan filter.
-                  </td>
-                </tr>
-              ) : (
-                filteredIndikator.map((ind) => {
-                  const isUtama = Number(ind.is_pengampu_utama) === 1;
-                  const skor = ind.skor_provinsi ?? ind.skor_nasional ?? ind.skor_mandiri;
-                  return (
-                    <tr key={ind.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-4 px-3 font-black text-slate-700 align-top">
-                        {ind.nomor_indikator}
-                      </td>
-                      <td className="py-4 px-3 align-top">
-                        <span className="inline-block text-[13px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
-                          {ind.nomor_tatanan === 0 ? 'Kelembagaan' : `Tatanan ${ind.nomor_tatanan}`}
+        {tatananGroups.length === 0 ? (
+          <div className="py-12 text-center text-slate-400 font-semibold text-[15px]">
+            Tidak ada indikator yang cocok dengan filter.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {tatananGroups.map((group) => {
+              const isExpanded = expandedTatananIds.includes(group.tatananId);
+              const filledCount = group.items.filter((ind) => Number(ind.total_bukti) > 0).length;
+
+              return (
+                <div
+                  key={group.tatananId}
+                  className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white shadow-2xs"
+                >
+                  {/* Accordion Header Per Tatanan */}
+                  <div
+                    onClick={() => toggleTatananExpand(group.tatananId)}
+                    className={`px-5 py-4 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                      isExpanded ? 'bg-emerald-50/70 border-b border-emerald-200/70' : 'bg-slate-50/70 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                        isExpanded ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                      }`}>
+                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                      </div>
+
+                      <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-slate-800 text-white text-xs font-black shrink-0">
+                          {group.nomor === 0 ? 'Kelembagaan' : `Tatanan ${group.nomor}`}
                         </span>
-                        <div className="text-[13px] text-slate-500 mt-1.5 leading-snug line-clamp-2">{ind.nama_tatanan}</div>
-                      </td>
-                      <td className="py-4 px-3 align-top">
-                        <p className="font-medium text-slate-900 leading-relaxed">{ind.nama_indikator}</p>
-                      </td>
-                      <td className="py-4 px-3 text-center align-top">
-                        <span className={`inline-block px-3 py-1 rounded-lg text-[13px] font-bold whitespace-nowrap ${
-                          isUtama
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
-                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                        }`}>
-                          {isUtama ? 'Pengampu Utama' : 'Crosscutting'}
-                        </span>
-                      </td>
-                      <td className="py-4 px-3 text-center align-top">
-                        <div className={`text-[15px] font-black ${ind.total_bukti > 0 ? 'text-emerald-700' : 'text-slate-300'}`}>
-                          {ind.total_bukti} Berkas
-                        </div>
-                        <div className="inline-flex items-center divide-x divide-slate-200 mt-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-xs font-bold overflow-hidden">
-                          <span className={`px-2.5 py-0.5 ${ind.total_bukti_2025 > 0 ? 'bg-emerald-50 text-emerald-700' : 'text-slate-400'}`}>
-                            2025: {ind.total_bukti_2025}
-                          </span>
-                          <span className={`px-2.5 py-0.5 ${ind.total_bukti_2026 > 0 ? 'bg-teal-50 text-teal-700' : 'text-slate-400'}`}>
-                            2026: {ind.total_bukti_2026}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-4 px-3 text-center align-top font-black text-slate-800">
-                        {skor !== null && skor !== undefined ? skor : <span className="text-slate-300">-</span>}
-                      </td>
-                      <td className="py-4 px-3 text-right align-top">
-                        <button
-                          type="button"
-                          onClick={() => onOpenTatanan(ind.tatanan_id)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-emerald-600 text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          <span>Isi Bukti</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        <h3 className="text-base font-black text-slate-900 truncate">
+                          {group.nama}
+                        </h3>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-3 py-1 rounded-full border text-[13px] font-bold ${
+                        filledCount > 0
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-white text-slate-500 border-slate-200'
+                      }`}>
+                        {filledCount}/{group.items.length} Terisi
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Accordion Body */}
+                  {isExpanded && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[13px] font-black uppercase text-slate-400 bg-slate-50/40">
+                            <th className="py-3 px-4 w-20">No.</th>
+                            <th className="py-3 px-4">Indikator</th>
+                            <th className="py-3 px-4 w-40 text-center">Peran</th>
+                            <th className="py-3 px-4 w-48 text-center">Berkas Terunggah</th>
+                            <th className="py-3 px-4 w-24 text-center">Skor</th>
+                            <th className="py-3 px-4 w-36 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-[15px]">
+                          {group.items.map((ind) => {
+                            const isUtama = Number(ind.is_pengampu_utama) === 1;
+                            const skor = ind.skor_provinsi ?? ind.skor_nasional;
+                            return (
+                              <tr key={ind.id} className="hover:bg-slate-50/80 transition-colors">
+                                <td className="py-4 px-4 font-black text-slate-700 align-top">
+                                  {ind.nomor_indikator}
+                                </td>
+                                <td className="py-4 px-4 align-top">
+                                  <p className="font-medium text-slate-900 leading-relaxed">{ind.nama_indikator}</p>
+                                </td>
+                                <td className="py-4 px-4 text-center align-top">
+                                  <span className={`inline-block px-3 py-1 rounded-lg text-[13px] font-bold whitespace-nowrap ${
+                                    isUtama
+                                      ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
+                                      : 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                                  }`}>
+                                    {isUtama ? 'Pengampu Utama' : 'Crosscutting'}
+                                  </span>
+                                </td>
+                                <td className="py-4 px-4 text-center align-top">
+                                  <div className={`text-[15px] font-black ${ind.total_bukti > 0 ? 'text-emerald-700' : 'text-slate-300'}`}>
+                                    {ind.total_bukti} Berkas
+                                  </div>
+                                  <div className="inline-flex items-center divide-x divide-slate-200 mt-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-xs font-bold overflow-hidden">
+                                    <span className={`px-2.5 py-0.5 ${ind.total_bukti_2025 > 0 ? 'bg-emerald-50 text-emerald-700' : 'text-slate-400'}`}>
+                                      2025: {ind.total_bukti_2025}
+                                    </span>
+                                    <span className={`px-2.5 py-0.5 ${ind.total_bukti_2026 > 0 ? 'bg-teal-50 text-teal-700' : 'text-slate-400'}`}>
+                                      2026: {ind.total_bukti_2026}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="py-4 px-4 text-center align-top font-black text-slate-800">
+                                  {skor !== null && skor !== undefined ? skor : <span className="text-slate-300">-</span>}
+                                </td>
+                                <td className="py-4 px-4 text-right align-top">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenTatanan(ind.tatanan_id, ind.id)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 hover:border-emerald-600 text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Isi Bukti</span>
+                                    <ArrowRight className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
       <KksLaporanKeterisianModal
         isOpen={isLaporanOpen}

@@ -17,10 +17,18 @@ import { DocumentViewerModal } from '../../../components/modals/DocumentViewerMo
 interface Props {
   selectedTahun: number;
   initialTatananId?: number | null;
+  focusIndikatorId?: number | null;
+  onFocusIndikatorHandled?: () => void;
   onTatananChange?: (tatananId: number | null) => void;
 }
 
-export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatananId, onTatananChange }) => {
+export const KksWorkspacePage: React.FC<Props> = ({
+  selectedTahun,
+  initialTatananId,
+  focusIndikatorId,
+  onFocusIndikatorHandled,
+  onTatananChange
+}) => {
   const { user, isAuthenticated } = useAuth();
   const [tatananList, setTatananList] = useState<KksTatanan[]>([]);
 
@@ -200,6 +208,9 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
     fetchTatanan();
   }, [selectedTahun, initialTatananId, user?.instansi_id]);
 
+  const [highlightedIndId, setHighlightedIndId] = useState<number | null>(null);
+  const [isHighlightFading, setIsHighlightFading] = useState(false);
+
   // Sinkronisasi activeTatananId saat initialTatananId berubah dari navigasi luar
   useEffect(() => {
     if (initialTatananId !== undefined && initialTatananId !== null && tatananList.length > 0) {
@@ -211,6 +222,41 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       }
     }
   }, [initialTatananId, tatananList]);
+
+  // Scroll ke indikator target & beri highlight yang menghilang perlahan
+  useEffect(() => {
+    if (!focusIndikatorId || loading || indicators.length === 0) return;
+    const existsInIndicators = indicators.some((i) => i.id === focusIndikatorId);
+    if (!existsInIndicators) return;
+
+    if (filterStatus !== 'all') setFilterStatusState('all');
+    if (searchTerm) setSearchTerm('');
+
+    const scrollTimer = setTimeout(() => {
+      const el = document.getElementById(`kks-indikator-row-${focusIndikatorId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedIndId(focusIndikatorId);
+      setIsHighlightFading(false);
+    }, 120);
+
+    const fadeTimer = setTimeout(() => {
+      setIsHighlightFading(true);
+    }, 1800);
+
+    const clearTimer = setTimeout(() => {
+      setHighlightedIndId(null);
+      setIsHighlightFading(false);
+      onFocusIndikatorHandled?.();
+    }, 3100);
+
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(fadeTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [focusIndikatorId, loading, indicators]);
 
   const handleSelectTatanan = (id: number | null) => {
     setActiveTatananId(id);
@@ -271,8 +317,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       showToast('error', 'Silakan login terlebih dahulu untuk mengisi penilaian');
       return;
     }
-    if (!checkUserCanAccessDinas(ind)) {
-      showToast('error', `Hak akses hanya untuk dinas ${ind.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
+    if (!isBapperida) {
+      showToast('error', 'Hanya user Bapperida yang dapat mengubah Skor Provinsi');
       return;
     }
 
@@ -305,8 +351,8 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       showToast('error', 'Silakan login terlebih dahulu untuk mengisi penilaian');
       return;
     }
-    if (!checkUserCanAccessDinas(ind)) {
-      showToast('error', `Hak akses hanya untuk dinas ${ind.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
+    if (!isBapperida) {
+      showToast('error', 'Hanya user Bapperida yang dapat mengubah Skor Nasional');
       return;
     }
 
@@ -333,13 +379,24 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
     }
   };
 
-  // 4c. Handle Buka Modal Catatan
-  const handleOpenCatatanModal = (ind: KksIndikator) => {
-    setActiveIndForCatatan(ind);
-    setCatatanText(ind.catatan || ind.catatan_opd || '');
+  // 4c. Handle Buka Modal Catatan Indikator
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
+
+  const canManageNote = (note: { is_bapperida: number; instansi_id?: number | null }) => {
+    if (!isAuthenticated || !user) return false;
+    if (isBapperida) return Number(note.is_bapperida) === 1;
+    return Number(note.is_bapperida) === 0 && Number(note.instansi_id) === Number(user.instansi_id);
   };
 
-  // 4d. Handle Simpan Catatan Dinas
+  const handleOpenCatatanModal = (ind: KksIndikator) => {
+    setActiveIndForCatatan(ind);
+    setCatatanText('');
+    setEditingNoteId(null);
+    setEditingNoteText('');
+  };
+
+  // 4d. Handle Tambah Catatan Indikator
   const handleSaveCatatan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeIndForCatatan) return;
@@ -352,26 +409,29 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       showToast('error', `Hak akses catatan hanya untuk dinas ${activeIndForCatatan.instansi_pengampu_nama || 'pengampu'} atau Tim Pembina`);
       return;
     }
+    if (!catatanText.trim()) {
+      showToast('error', 'Isi catatan tidak boleh kosong');
+      return;
+    }
 
     setIsSavingCatatan(true);
     try {
-      const res = await kksApi.savePenilaian({
+      const res = await kksApi.addCatatan({
         tahun: selectedTahun,
         indikator_id: activeIndForCatatan.id,
-        catatan: catatanText,
-        catatan_opd: catatanText,
-        instansi_id: activeIndForCatatan.instansi_pengampu_id || user?.instansi_id || 2,
+        catatan: catatanText.trim(),
       });
 
-      if (res.success) {
-        showToast('success', `Catatan indikator ${activeIndForCatatan.nomor_indikator} berhasil disimpan`);
+      if (res.success && res.data) {
+        showToast('success', `Catatan indikator ${activeIndForCatatan.nomor_indikator} berhasil ditambahkan`);
+        const newNote = res.data;
+        const updateList = (list?: any[]) => [...(list || []), newNote];
         setIndicators(prev => prev.map(item => item.id === activeIndForCatatan.id ? {
           ...item,
-          catatan: catatanText,
-          catatan_opd: catatanText,
-          penilaian_id: res.data?.penilaian_id || item.penilaian_id
+          catatan_list: updateList(item.catatan_list)
         } : item));
-        setActiveIndForCatatan(null);
+        setActiveIndForCatatan(prev => prev ? { ...prev, catatan_list: updateList(prev.catatan_list) } : null);
+        setCatatanText('');
       } else {
         showToast('error', res.message || 'Gagal menyimpan catatan');
       }
@@ -379,6 +439,43 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
       showToast('error', 'Terjadi kesalahan saat menyimpan catatan');
     } finally {
       setIsSavingCatatan(false);
+    }
+  };
+
+  const handleUpdateNoteItem = async (noteId: number) => {
+    if (!activeIndForCatatan || !editingNoteText.trim()) return;
+    try {
+      const res = await kksApi.updateCatatan(noteId, editingNoteText.trim());
+      if (res.success) {
+        showToast('success', 'Catatan berhasil diperbarui');
+        const mapUpdated = (list?: any[]) => (list || []).map(n => n.id === noteId ? { ...n, catatan: editingNoteText.trim() } : n);
+        setIndicators(prev => prev.map(item => item.id === activeIndForCatatan.id ? { ...item, catatan_list: mapUpdated(item.catatan_list) } : item));
+        setActiveIndForCatatan(prev => prev ? { ...prev, catatan_list: mapUpdated(prev.catatan_list) } : null);
+        setEditingNoteId(null);
+        setEditingNoteText('');
+      } else {
+        showToast('error', res.message || 'Gagal memperbarui catatan');
+      }
+    } catch {
+      showToast('error', 'Gagal memperbarui catatan');
+    }
+  };
+
+  const handleDeleteNoteItem = async (noteId: number) => {
+    if (!activeIndForCatatan) return;
+    if (!window.confirm('Hapus catatan ini?')) return;
+    try {
+      const res = await kksApi.deleteCatatan(noteId);
+      if (res.success) {
+        showToast('success', 'Catatan dihapus');
+        const filterList = (list?: any[]) => (list || []).filter(n => n.id !== noteId);
+        setIndicators(prev => prev.map(item => item.id === activeIndForCatatan.id ? { ...item, catatan_list: filterList(item.catatan_list) } : item));
+        setActiveIndForCatatan(prev => prev ? { ...prev, catatan_list: filterList(prev.catatan_list) } : null);
+      } else {
+        showToast('error', res.message || 'Gagal menghapus catatan');
+      }
+    } catch {
+      showToast('error', 'Gagal menghapus catatan');
     }
   };
 
@@ -792,11 +889,16 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                   const buktiYear1 = getBuktiByYear(ind, docYears[0]);
                   const buktiYear2 = getBuktiByYear(ind, docYears[1]);
 
+                  const isHighlighted = highlightedIndId === ind.id;
+
                   return (
                     <tr 
                       key={ind.id} 
-                      className={`hover:bg-slate-50/60 transition-colors ${
-                        hasSkorProv || hasSkorNas ? 'bg-blue-50/5' : ''
+                      id={`kks-indikator-row-${ind.id}`}
+                      className={`transition-all duration-1000 ${
+                        isHighlighted
+                          ? (isHighlightFading ? 'bg-amber-50/0' : 'bg-amber-100/90 ring-2 ring-inset ring-amber-400/80')
+                          : `hover:bg-slate-50/60 ${hasSkorProv || hasSkorNas ? 'bg-blue-50/5' : ''}`
                       }`}
                     >
                       {/* 1. NOMOR INDIKATOR */}
@@ -879,14 +981,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                       <td className="py-4 px-2 align-top text-center bg-blue-50/10 border-l border-r border-slate-200/70">
                         <select
                           value={hasSkorProv ? String(ind.skor_provinsi) : ''}
-                          disabled={!canAccess}
+                          disabled={!isBapperida}
                           onChange={(e) => {
                             const val = e.target.value;
                             handleSaveSkorProvinsi(ind, val !== '' ? Number(val) : null);
                           }}
-                          title={canAccess ? `Skor Provinsi: ${ind.skor_provinsi ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
+                          title={isBapperida ? `Skor Provinsi: ${ind.skor_provinsi ?? 'Belum dipilih'}` : 'Hanya user Bapperida yang dapat mengubah Skor Provinsi'}
                           className={`w-full py-1.5 px-1 rounded-xl text-[13px] font-black border transition-all text-center shadow-2xs ${
-                            !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
+                            !isBapperida ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
                           }${
                             hasSkorProv
                               ? 'bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100'
@@ -906,14 +1008,14 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                       <td className="py-4 px-2 align-top text-center bg-indigo-50/10 border-r border-slate-200/70">
                         <select
                           value={hasSkorNas ? String(ind.skor_nasional) : ''}
-                          disabled={!canAccess}
+                          disabled={!isBapperida}
                           onChange={(e) => {
                             const val = e.target.value;
                             handleSaveSkorNasional(ind, val !== '' ? Number(val) : null);
                           }}
-                          title={canAccess ? `Skor Nasional: ${ind.skor_nasional ?? 'Belum dipilih'}` : 'Hanya dinas pengampu/terkait yang dapat mengisi skor'}
+                          title={isBapperida ? `Skor Nasional: ${ind.skor_nasional ?? 'Belum dipilih'}` : 'Hanya user Bapperida yang dapat mengubah Skor Nasional'}
                           className={`w-full py-1.5 px-1 rounded-xl text-[13px] font-black border transition-all text-center shadow-2xs ${
-                            !canAccess ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
+                            !isBapperida ? 'opacity-70 cursor-not-allowed ' : 'cursor-pointer '
                           }${
                             hasSkorNas
                               ? 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100'
@@ -1125,26 +1227,58 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                         )}
                       </td>
 
-                      {/* 7. CATATAN DINAS (MENGGANTIKAN STATUS & VERIFIKASI) */}
-                      <td className="py-4 px-3 align-top space-y-1.5">
-                        {ind.catatan ? (
-                          <div
-                            onClick={() => handleOpenCatatanModal(ind)}
-                            className="group bg-slate-50 hover:bg-slate-100/90 p-2.5 rounded-xl border border-slate-200/90 hover:border-blue-300 transition-all cursor-pointer text-left shadow-2xs"
-                            title={`Catatan: ${ind.catatan}\n(Klik untuk melihat atau mengedit)`}
-                          >
-                            <div className="flex items-center justify-between gap-1 mb-1">
-                              <span className="text-[13px] font-extrabold text-blue-700 flex items-center gap-1.5">
-                                <MessageSquare className="w-4 h-4 text-blue-600 shrink-0" />
-                                <span>Catatan Dinas</span>
-                              </span>
-                              {canAccess && (
-                                <Pencil className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
-                              )}
-                            </div>
-                            <p className="text-[13px] text-slate-700 leading-relaxed break-words line-clamp-3 font-medium">
-                              {ind.catatan}
-                            </p>
+                      {/* 7. CATATAN DINAS & BAPPERIDA */}
+                      <td className="py-4 px-3 align-top space-y-2">
+                        {(ind.catatan_list && ind.catatan_list.length > 0) ? (
+                          <div className="space-y-1.5">
+                            {ind.catatan_list.slice(0, 2).map((note) => {
+                              const isNoteBapperida = Number(note.is_bapperida) === 1;
+                              return (
+                                <div
+                                  key={note.id}
+                                  onClick={() => handleOpenCatatanModal(ind)}
+                                  className={`p-2.5 rounded-xl border transition-all cursor-pointer text-left shadow-2xs ${
+                                    isNoteBapperida
+                                      ? 'bg-amber-50/70 border-amber-200/90 hover:border-amber-400'
+                                      : 'bg-slate-50 border-slate-200/90 hover:border-blue-300'
+                                  }`}
+                                  title={`${note.penulis_nama} (${note.penulis_instansi || ''}): ${note.catatan}`}
+                                >
+                                  <div className="flex items-center justify-between gap-1 mb-1">
+                                    <span className={`text-[11px] font-black px-1.5 py-0.5 rounded ${
+                                      isNoteBapperida ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+                                    }`}>
+                                      {isNoteBapperida ? 'Bapperida' : (note.penulis_instansi || 'Dinas')}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-slate-500 truncate max-w-[110px]">
+                                      {note.penulis_nama}
+                                    </span>
+                                  </div>
+                                  <p className="text-[13px] text-slate-800 leading-snug break-words line-clamp-2 font-medium">
+                                    {note.catatan}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                            {ind.catatan_list.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCatatanModal(ind)}
+                                className="text-xs font-bold text-blue-700 hover:underline cursor-pointer block"
+                              >
+                                +{ind.catatan_list.length - 2} catatan lainnya
+                              </button>
+                            )}
+                            {canAccess && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCatatanModal(ind)}
+                                className="w-full py-1.5 px-2.5 rounded-lg border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-600 hover:text-blue-700 transition-all text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Tambah Catatan</span>
+                              </button>
+                            )}
                           </div>
                         ) : (
                           canAccess ? (
@@ -1152,13 +1286,13 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
                               type="button"
                               onClick={() => handleOpenCatatanModal(ind)}
                               className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-300 hover:border-blue-400 hover:bg-blue-50/50 text-slate-600 hover:text-blue-700 transition-all text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
-                              title="Klik untuk menambahkan catatan dinas"
+                              title="Klik untuk menambahkan catatan"
                             >
                               <Plus className="w-4 h-4" />
                               <span>Tambah Catatan</span>
                             </button>
                           ) : (
-                            <span className="text-[11px] text-slate-400 italic block py-2 text-center" title="Belum ada catatan dari dinas">
+                            <span className="text-[11px] text-slate-400 italic block py-2 text-center" title="Belum ada catatan">
                               -
                             </span>
                           )
@@ -1802,7 +1936,7 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         </div>
       )}
 
-      {/* MODAL CATATAN DINAS */}
+      {/* MODAL CATATAN DINAS & BAPPERIDA */}
       {activeIndForCatatan && (
         <div 
           onClick={() => setActiveIndForCatatan(null)}
@@ -1810,9 +1944,9 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto overscroll-contain p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3.5 gap-3">
+            <div className="flex items-start justify-between border-b border-slate-100 px-6 py-4 gap-3 shrink-0 bg-white">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-black text-[13px]">
@@ -1834,54 +1968,174 @@ export const KksWorkspacePage: React.FC<Props> = ({ selectedTahun, initialTatana
               </button>
             </div>
 
-            <form onSubmit={handleSaveCatatan} className="space-y-4 text-[15px]">
-              <div>
-                <label className="block font-bold text-slate-800 mb-1.5 flex flex-wrap items-center justify-between gap-1">
-                  <span>Catatan Pemenuhan Indikator</span>
-                  <span className="text-xs text-slate-400 font-normal">
-                    {checkUserCanAccessDinas(activeIndForCatatan) ? 'Dapat diedit oleh personil dinas' : 'Mode Baca (Hanya dinas pengampu/terkait)'}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-6 space-y-5 text-[15px]">
+              {/* Daftar Catatan Tersimpan (Terpisah Bapperida vs Dinas) */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    Riwayat Catatan ({activeIndForCatatan.catatan_list?.length || 0})
                   </span>
-                </label>
-                <textarea
-                  rows={4}
-                  value={catatanText}
-                  onChange={(e) => setCatatanText(e.target.value)}
-                  disabled={!checkUserCanAccessDinas(activeIndForCatatan)}
-                  placeholder="Tuliskan catatan, progres, atau kendala terkait pemenuhan bukti dukung indikator ini..."
-                  className={`w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium leading-relaxed focus:bg-white focus:outline-none focus:border-blue-500 ${
-                    !checkUserCanAccessDinas(activeIndForCatatan) ? 'opacity-80 bg-slate-100 cursor-not-allowed' : ''
-                  }`}
-                />
-              </div>
-
-              {!checkUserCanAccessDinas(activeIndForCatatan) && (
-                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[13px] flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Hak akses pengisian/pengubahan catatan hanya dimiliki oleh semua user di <strong>{activeIndForCatatan.instansi_pengampu_nama || 'dinas pengampu'}</strong> serta Tim Pembina KKS Bapperida.
+                  <span className="text-xs text-slate-400">
+                    Catatan Bapperida &amp; Dinas terpisah sesuai penulisnya
                   </span>
                 </div>
-              )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setActiveIndForCatatan(null)}
-                  className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
-                >
-                  Tutup
-                </button>
-                {checkUserCanAccessDinas(activeIndForCatatan) && (
-                  <button
-                    type="submit"
-                    disabled={isSavingCatatan}
-                    className="px-5 py-2.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 text-sm font-black shadow-md shadow-blue-600/20 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
-                  >
-                    {isSavingCatatan ? 'Menyimpan...' : 'Simpan Catatan'}
-                  </button>
+                {(!activeIndForCatatan.catatan_list || activeIndForCatatan.catatan_list.length === 0) ? (
+                  <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 text-center text-sm text-slate-400 font-medium">
+                    Belum ada catatan pada indikator ini.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeIndForCatatan.catatan_list.map((note) => {
+                      const isNoteBapperida = Number(note.is_bapperida) === 1;
+                      const allowEditDelete = canManageNote(note);
+                      const isEditingThis = editingNoteId === note.id;
+
+                      return (
+                        <div
+                          key={note.id}
+                          className={`p-4 rounded-2xl border space-y-2 ${
+                            isNoteBapperida
+                              ? 'bg-amber-50/60 border-amber-200'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`px-2.5 py-0.5 rounded-lg text-xs font-black ${
+                                isNoteBapperida
+                                  ? 'bg-amber-200/80 text-amber-900'
+                                  : 'bg-blue-100 text-blue-800'
+                              }`}>
+                                {isNoteBapperida ? 'Catatan Bapperida' : `Catatan ${note.penulis_instansi || 'Dinas'}`}
+                              </span>
+                              <span className="text-sm font-bold text-slate-800">
+                                {note.penulis_nama}
+                              </span>
+                              {note.created_at && (
+                                <span className="text-xs text-slate-400">
+                                  • {new Date(note.created_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                </span>
+                              )}
+                            </div>
+
+                            {allowEditDelete && !isEditingThis && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingNoteId(note.id);
+                                    setEditingNoteText(note.catatan);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-xs font-bold cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteNoteItem(note.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-xs font-bold cursor-pointer"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {isEditingThis ? (
+                            <div className="space-y-2">
+                              <textarea
+                                rows={3}
+                                value={editingNoteText}
+                                onChange={(e) => setEditingNoteText(e.target.value)}
+                                className="w-full px-3.5 py-2 rounded-xl bg-white border border-emerald-400 text-[15px] focus:outline-none"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingNoteId(null);
+                                    setEditingNoteText('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200/60 cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateNoteItem(note.id)}
+                                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                                >
+                                  Simpan Perubahan
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[15px] text-slate-800 leading-relaxed whitespace-pre-wrap">
+                              {note.catatan}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-            </form>
+
+              {/* Form Tambah Catatan Baru */}
+              {checkUserCanAccessDinas(activeIndForCatatan) ? (
+                <form onSubmit={handleSaveCatatan} className="space-y-3 pt-4 border-t border-slate-200">
+                  <label className="block font-bold text-slate-800 flex flex-wrap items-center justify-between gap-1">
+                    <span>
+                      Tambah Catatan Baru ({isBapperida ? 'Sebagai Bapperida' : `Sebagai ${user?.instansi_singkatan || 'Dinas'}`})
+                    </span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={catatanText}
+                    onChange={(e) => setCatatanText(e.target.value)}
+                    placeholder={isBapperida
+                      ? 'Tuliskan hasil evaluasi provinsi, arahan perbaikan untuk penilaian nasional, dll...'
+                      : 'Tuliskan catatan progres atau kendala pemenuhan indikator dinas...'}
+                    className="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-medium leading-relaxed focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                  <div className="flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveIndForCatatan(null)}
+                      className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingCatatan || !catatanText.trim()}
+                      className="px-5 py-2.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 text-sm font-black shadow-md shadow-blue-600/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingCatatan ? 'Menyimpan...' : 'Kirim Catatan'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[13px] flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Hak akses menambahkan catatan hanya dimiliki oleh <strong>{activeIndForCatatan.instansi_pengampu_nama || 'dinas pengampu'}</strong> serta Tim Pembina KKS Bapperida.
+                    </span>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setActiveIndForCatatan(null)}
+                      className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

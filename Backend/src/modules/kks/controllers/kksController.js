@@ -87,7 +87,7 @@ const kksController = {
           COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL THEN i.id END) AS total_diisi,
           COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
-          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+          AVG(COALESCE(pm.skor_nasional, 0)) AS avg_skor
         FROM kks_tatanan t
         LEFT JOIN kks_indikator i ON i.tatanan_id = t.id AND i.tahun = t.tahun
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = t.tahun
@@ -106,7 +106,7 @@ const kksController = {
           COUNT(DISTINCT CASE WHEN bd.id IS NOT NULL AND COALESCE(bd.tahun_dokumen, ?) IN (?, ?) THEN CONCAT(i.id, '_', COALESCE(bd.tahun_dokumen, ?)) END) AS total_slot_terisi,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT bd.id) AS total_berkas,
-          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS rata_rata_skor
+          AVG(COALESCE(pm.skor_nasional, 0)) AS rata_rata_skor
         FROM kks_indikator i
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
         LEFT JOIN kks_bukti_dukung bd ON bd.penilaian_id = pm.id
@@ -219,7 +219,7 @@ const kksController = {
           COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'disetujui' THEN pm.id END) AS total_disetujui,
           COUNT(DISTINCT CASE WHEN v.status_verifikasi = 'perlu_perbaikan' THEN pm.id END) AS total_revisi,
-          AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+          AVG(COALESCE(pm.skor_nasional, 0)) AS avg_skor
         FROM kks_indikator i
         LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id
         LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
@@ -374,7 +374,17 @@ const kksController = {
         buktiRows = bRows;
       }
 
-      // Gabungkan kriteria dan berkas ke setiap indikator
+      // Ambil catatan terpisah (Bapperida vs Dinas) per indikator
+      let catatanRows = [];
+      if (indicatorIds.length > 0) {
+        const [cRows] = await pool.query(
+          'SELECT * FROM kks_catatan_indikator WHERE tahun = ? AND indikator_id IN (?) ORDER BY id ASC',
+          [tahun, indicatorIds]
+        );
+        catatanRows = cRows;
+      }
+
+      // Gabungkan kriteria, berkas, dan catatan ke setiap indikator
       const kriteriaMap = {};
       kriteriaRows.forEach(k => {
         if (!kriteriaMap[k.indikator_id]) kriteriaMap[k.indikator_id] = [];
@@ -387,10 +397,17 @@ const kksController = {
         buktiMap[b.penilaian_id].push(b);
       });
 
+      const catatanMap = {};
+      catatanRows.forEach(c => {
+        if (!catatanMap[c.indikator_id]) catatanMap[c.indikator_id] = [];
+        catatanMap[c.indikator_id].push(c);
+      });
+
       const result = indicators.map(ind => ({
         ...ind,
         kriteria_skala: kriteriaMap[ind.id] || [],
-        bukti_dukung_list: ind.penilaian_id ? (buktiMap[ind.penilaian_id] || []) : []
+        bukti_dukung_list: ind.penilaian_id ? (buktiMap[ind.penilaian_id] || []) : [],
+        catatan_list: catatanMap[ind.id] || []
       }));
 
       res.status(200).json({ success: true, data: result });
@@ -405,6 +422,7 @@ const kksController = {
     try {
       const { tahun, indikator_id, skor_mandiri, skor_provinsi, skor_nasional, catatan, catatan_opd, status_pengisian } = req.body;
       const user = req.user || {};
+      const isBapperidaOrAdmin = user.tipe_user_id === 1 || user.instansi_id === 2;
       const instansiId = req.body.instansi_id || user.instansi_id || 2; // fallback Bapperida
 
       if (!indikator_id || !tahun) {
@@ -423,8 +441,8 @@ const kksController = {
       if (existing.length > 0) {
         penilaianId = existing[0].id;
         const cur = existing[0];
-        const newSkorProv = skor_provinsi !== undefined ? skor_provinsi : cur.skor_provinsi;
-        const newSkorNas = skor_nasional !== undefined ? skor_nasional : cur.skor_nasional;
+        const newSkorProv = isBapperidaOrAdmin && skor_provinsi !== undefined ? skor_provinsi : cur.skor_provinsi;
+        const newSkorNas = isBapperidaOrAdmin && skor_nasional !== undefined ? skor_nasional : cur.skor_nasional;
         const newSkorMan = skor_mandiri !== undefined ? skor_mandiri : cur.skor_mandiri;
         const newCatatan = finalCatatan !== undefined ? finalCatatan : (cur.catatan || cur.catatan_opd);
 
@@ -441,8 +459,8 @@ const kksController = {
           tahun, 
           indikator_id, 
           instansiId, 
-          skor_provinsi !== undefined ? skor_provinsi : null, 
-          skor_nasional !== undefined ? skor_nasional : null, 
+          isBapperidaOrAdmin && skor_provinsi !== undefined ? skor_provinsi : null, 
+          isBapperidaOrAdmin && skor_nasional !== undefined ? skor_nasional : null, 
           skor_mandiri !== undefined ? skor_mandiri : null, 
           finalCatatan || null, 
           finalCatatan || null, 
@@ -1294,7 +1312,7 @@ const kksController = {
       const persentaseKeterisian = totalIndikator > 0 ? Math.round((totalTerisiBerkas / totalIndikator) * 100) : 0;
 
       const avgSkorRaw = totalIndikator > 0
-        ? indRows.reduce((sum, r) => sum + Number(r.skor_provinsi ?? r.skor_nasional ?? r.skor_mandiri ?? 0), 0) / totalIndikator
+        ? indRows.reduce((sum, r) => sum + Number(r.skor_nasional ?? 0), 0) / totalIndikator
         : 0;
       const avgSkor = Math.round(avgSkorRaw * 10) / 10;
 
@@ -1307,7 +1325,7 @@ const kksController = {
             singkatan: instansi.singkatan || instansi.instansi
           },
           tahun,
-          can_manage_pic: isBapperidaOrAdmin || Number(user.instansi_id) === Number(instansi.id),
+          can_manage_pic: isBapperidaOrAdmin,
           pics: picRows,
           summary: {
             total_indikator: totalIndikator,
@@ -1736,9 +1754,9 @@ const kksController = {
         conn.release();
         return res.status(400).json({ success: false, message: 'Instansi/Dinas wajib dipilih!' });
       }
-      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(targetInstansiId)) {
+      if (!isBapperidaOrAdmin) {
         conn.release();
-        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin mengelola PIC dinas lain.' });
+        return res.status(403).json({ success: false, message: 'Hanya user Bapperida / Superadmin yang dapat mengelola PIC KKS.' });
       }
 
       await conn.beginTransaction();
@@ -1839,8 +1857,8 @@ const kksController = {
       if (rows.length === 0) {
         return res.status(404).json({ success: false, message: 'Data penugasan PIC KKS tidak ditemukan.' });
       }
-      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(rows[0].instansi_id)) {
-        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin mengubah PIC dinas lain.' });
+      if (!isBapperidaOrAdmin) {
+        return res.status(403).json({ success: false, message: 'Hanya user Bapperida / Superadmin yang dapat mengubah PIC KKS.' });
       }
 
       await pool.query(
@@ -1870,8 +1888,8 @@ const kksController = {
       if (rows.length === 0) {
         return res.status(404).json({ success: false, message: 'Data penugasan PIC KKS tidak ditemukan.' });
       }
-      if (!isBapperidaOrAdmin && Number(user.instansi_id) !== Number(rows[0].instansi_id)) {
-        return res.status(403).json({ success: false, message: 'Anda tidak memiliki izin menghapus PIC dinas lain.' });
+      if (!isBapperidaOrAdmin) {
+        return res.status(403).json({ success: false, message: 'Hanya user Bapperida / Superadmin yang dapat menghapus PIC KKS.' });
       }
 
       await pool.query("DELETE FROM pegawai_penugasan_tematik WHERE id = ? AND kode_program = 'KKS'", [id]);
@@ -1879,6 +1897,163 @@ const kksController = {
     } catch (err) {
       console.error('KKS deleteOpdPic error:', err);
       res.status(500).json({ success: false, message: 'Gagal menghapus PIC KKS', error: err.message });
+    }
+  },
+
+  // 25. Tambah Catatan Indikator (Terpisah antara Bapperida & Dinas, dengan keterangan penulis)
+  addCatatanIndikator: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const { tahun, indikator_id, catatan } = req.body;
+      const cleanText = String(catatan || '').trim();
+
+      if (!tahun || !indikator_id || !cleanText) {
+        return res.status(400).json({ success: false, message: 'Tahun, indikator, dan isi catatan wajib diisi!' });
+      }
+
+      const isBapperida = (user.tipe_user_id === 1 || user.instansi_id === 2) ? 1 : 0;
+
+      // Ambil nama penulis & instansi terbaru dari profil_pegawai
+      let penulisNama = user.nama_lengkap || user.username || 'User';
+      let penulisInstansi = user.instansi_singkatan || user.instansi_nama || (isBapperida ? 'Bapperida' : 'OPD');
+      let instansiId = user.instansi_id || null;
+
+      if (user.id) {
+        const [uRows] = await pool.query(`
+          SELECT
+            COALESCE(NULLIF(TRIM(pp.nama_lengkap), ''), u.username) AS nama_lengkap,
+            pp.instansi_id,
+            COALESCE(inst.singkatan, inst.instansi) AS instansi_label
+          FROM users u
+          LEFT JOIN profil_pegawai pp ON pp.id = u.profil_pegawai_id
+          LEFT JOIN master_instansi_daerah inst ON inst.id = pp.instansi_id
+          WHERE u.id = ?
+          LIMIT 1
+        `, [user.id]);
+        if (uRows.length > 0) {
+          penulisNama = uRows[0].nama_lengkap || penulisNama;
+          instansiId = uRows[0].instansi_id || instansiId;
+          penulisInstansi = uRows[0].instansi_label || penulisInstansi;
+        }
+      }
+
+      // Validasi akses dinas pengampu/crosscutting untuk non-Bapperida
+      if (!isBapperida) {
+        const [indRows] = await pool.query(
+          'SELECT instansi_pengampu_id, crosscutting_instansi_ids FROM kks_indikator WHERE id = ? LIMIT 1',
+          [indikator_id]
+        );
+        if (indRows.length === 0) {
+          return res.status(404).json({ success: false, message: 'Indikator tidak ditemukan.' });
+        }
+        const ind = indRows[0];
+        const isMain = Number(ind.instansi_pengampu_id) === Number(instansiId);
+        const crossIds = String(ind.crosscutting_instansi_ids || '')
+          .split(',')
+          .map(s => Number(s.trim()))
+          .filter(n => !isNaN(n) && n > 0);
+        const isCross = crossIds.includes(Number(instansiId));
+        if (!isMain && !isCross) {
+          return res.status(403).json({
+            success: false,
+            message: 'Anda hanya dapat menambahkan catatan pada indikator dinas Anda.'
+          });
+        }
+      }
+
+      const [ins] = await pool.query(`
+        INSERT INTO kks_catatan_indikator (
+          tahun, indikator_id, user_id, instansi_id, penulis_nama, penulis_instansi, is_bapperida, catatan
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [tahun, indikator_id, user.id || 0, instansiId, penulisNama, penulisInstansi, isBapperida, cleanText]);
+
+      const [created] = await pool.query('SELECT * FROM kks_catatan_indikator WHERE id = ?', [ins.insertId]);
+
+      res.status(200).json({
+        success: true,
+        message: 'Catatan berhasil ditambahkan!',
+        data: created[0]
+      });
+    } catch (err) {
+      console.error('KKS addCatatanIndikator error:', err);
+      res.status(500).json({ success: false, message: 'Gagal menambahkan catatan', error: err.message });
+    }
+  },
+
+  // 26. Edit Catatan Indikator (Bapperida tidak bisa ubah catatan dinas lain, begitu pula sebaliknya)
+  updateCatatanIndikator: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const { id } = req.params;
+      const cleanText = String(req.body.catatan || '').trim();
+      if (!cleanText) {
+        return res.status(400).json({ success: false, message: 'Isi catatan tidak boleh kosong!' });
+      }
+
+      const [rows] = await pool.query('SELECT * FROM kks_catatan_indikator WHERE id = ? LIMIT 1', [id]);
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Catatan tidak ditemukan.' });
+      }
+
+      const note = rows[0];
+      const userIsBapperida = user.tipe_user_id === 1 || user.instansi_id === 2;
+
+      if (userIsBapperida && Number(note.is_bapperida) !== 1) {
+        return res.status(403).json({
+          success: false,
+          message: 'User Bapperida tidak dapat mengubah catatan milik dinas lain.'
+        });
+      }
+      if (!userIsBapperida && (Number(note.is_bapperida) === 1 || Number(note.instansi_id) !== Number(user.instansi_id))) {
+        return res.status(403).json({
+          success: false,
+          message: 'Anda tidak memiliki izin untuk mengubah catatan ini.'
+        });
+      }
+
+      await pool.query('UPDATE kks_catatan_indikator SET catatan = ? WHERE id = ?', [cleanText, id]);
+      res.status(200).json({ success: true, message: 'Catatan berhasil diperbarui!' });
+    } catch (err) {
+      console.error('KKS updateCatatanIndikator error:', err);
+      res.status(500).json({ success: false, message: 'Gagal memperbarui catatan', error: err.message });
+    }
+  },
+
+  // 27. Hapus Catatan Indikator (Bapperida tidak bisa hapus catatan dinas lain, begitu pula sebaliknya)
+  deleteCatatanIndikator: async (req, res) => {
+    try {
+      await ensureKksTables();
+      const user = req.user || {};
+      const { id } = req.params;
+
+      const [rows] = await pool.query('SELECT * FROM kks_catatan_indikator WHERE id = ? LIMIT 1', [id]);
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Catatan tidak ditemukan.' });
+      }
+
+      const note = rows[0];
+      const userIsBapperida = user.tipe_user_id === 1 || user.instansi_id === 2;
+
+      if (userIsBapperida && Number(note.is_bapperida) !== 1) {
+        return res.status(403).json({
+          success: false,
+          message: 'User Bapperida tidak dapat menghapus catatan milik dinas lain.'
+        });
+      }
+      if (!userIsBapperida && (Number(note.is_bapperida) === 1 || Number(note.instansi_id) !== Number(user.instansi_id))) {
+        return res.status(403).json({
+          success: false,
+          message: 'Anda tidak memiliki izin untuk menghapus catatan ini.'
+        });
+      }
+
+      await pool.query('DELETE FROM kks_catatan_indikator WHERE id = ?', [id]);
+      res.status(200).json({ success: true, message: 'Catatan berhasil dihapus.' });
+    } catch (err) {
+      console.error('KKS deleteCatatanIndikator error:', err);
+      res.status(500).json({ success: false, message: 'Gagal menghapus catatan', error: err.message });
     }
   }
 };
@@ -1929,7 +2104,7 @@ async function buildLaporanKeterisianData({ tahun, tatananId = null, instansiId 
       COUNT(DISTINCT bd.id) AS total_bukti,
       COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
       COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
-      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+      AVG(COALESCE(pm.skor_nasional, 0)) AS avg_skor
     FROM kks_indikator i
     JOIN kks_tatanan t ON t.id = i.tatanan_id
     LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
@@ -1951,7 +2126,7 @@ async function buildLaporanKeterisianData({ tahun, tatananId = null, instansiId 
       COUNT(DISTINCT bd.id) AS total_bukti,
       COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
       COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
-      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+      AVG(COALESCE(pm.skor_nasional, 0)) AS avg_skor
     FROM kks_indikator i
     LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id
     LEFT JOIN kks_penilaian_mandiri pm ON pm.indikator_id = i.id AND pm.tahun = i.tahun
@@ -1980,7 +2155,7 @@ async function buildLaporanKeterisianData({ tahun, tatananId = null, instansiId 
       COUNT(DISTINCT bd.id) AS total_bukti,
       COUNT(DISTINCT CASE WHEN COALESCE(bd.tahun_dokumen, ?) = ? THEN bd.id END) AS total_bukti_2025,
       COUNT(DISTINCT CASE WHEN bd.tahun_dokumen = ? THEN bd.id END) AS total_bukti_2026,
-      AVG(COALESCE(pm.skor_provinsi, pm.skor_nasional, v.skor_verifikasi, pm.skor_mandiri, 0)) AS avg_skor
+      AVG(COALESCE(pm.skor_nasional, 0)) AS avg_skor
     FROM kks_indikator i
     JOIN kks_tatanan t ON t.id = i.tatanan_id
     LEFT JOIN master_instansi_daerah inst ON inst.id = i.instansi_pengampu_id

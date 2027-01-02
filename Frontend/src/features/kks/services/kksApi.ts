@@ -329,5 +329,32 @@ export const kksApi = {
       headers: getAuthHeaders(),
     });
     return res.json();
+  },
+
+  // 21. Catatan Indikator Terpisah (Bapperida vs Dinas)
+  addCatatan: async (payload: { tahun: number; indikator_id: number; catatan: string }): Promise<{ success: boolean; message: string; data?: any }> => {
+    const res = await fetch(`${API_URL}/kks/catatan`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  updateCatatan: async (id: number, catatan: string): Promise<{ success: boolean; message: string }> => {
+    const res = await fetch(`${API_URL}/kks/catatan/${id}`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ catatan }),
+    });
+    return res.json();
+  },
+
+  deleteCatatan: async (id: number): Promise<{ success: boolean; message: string }> => {
+    const res = await fetch(`${API_URL}/kks/catatan/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return res.json();
   }
 };
